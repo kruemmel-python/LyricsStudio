@@ -1,4 +1,8 @@
+#include "studio_theme.hpp"
 #include "audio_player.hpp"
+#include "movie_preview.hpp"
+#include "cinema_dialog.hpp"
+#include "video_project.hpp"
 #include "audio_analysis.hpp"
 #include "common.hpp"
 #include "image_analysis.hpp"
@@ -47,19 +51,12 @@ bool EnsureWritableDirectory(const fs::path& directory,std::wstring& error){
     fs::remove(probe,ec);return true;
 }
 
-struct Theme {
-    D2D1_COLOR_F bg{0.025f,0.028f,0.034f,1};
-    D2D1_COLOR_F panel{0.055f,0.060f,0.071f,0.96f};
-    D2D1_COLOR_F panel2{0.080f,0.086f,0.100f,1};
-    D2D1_COLOR_F line{0.18f,0.20f,0.24f,1};
-    D2D1_COLOR_F text{0.91f,0.93f,0.96f,1};
-    D2D1_COLOR_F muted{0.52f,0.56f,0.62f,1};
-    D2D1_COLOR_F cyan{0.12f,0.78f,0.92f,1};
-    D2D1_COLOR_F violet{0.55f,0.30f,0.95f,1};
-    D2D1_COLOR_F danger{0.95f,0.26f,0.36f,1};
-    D2D1_COLOR_F warn{0.95f,0.69f,0.20f,1};
-    D2D1_COLOR_F ok{0.24f,0.82f,0.54f,1};
-};
+std::wstring VideoColorHex(const VideoTextColor& color){
+    const auto channel=[](float value){return static_cast<unsigned>(std::clamp(std::lround(value*255.0f),0L,255L));};
+    wchar_t buffer[8]{};
+    swprintf_s(buffer,L"#%02X%02X%02X",channel(color.red),channel(color.green),channel(color.blue));
+    return buffer;
+}
 
 class App {
 public:
@@ -76,7 +73,27 @@ private:
     std::optional<fs::path> PickAudioFile(); std::optional<fs::path> PickCoverFile(); std::vector<fs::path> PickImageFiles(); std::optional<fs::path> PickFolder(std::wstring_view title);
     void AddFile(); void AddFolder(); void ScanFolder(const fs::path& root); void ChooseOutput(); void StartQueue(); void StopQueue(); void DispatchNext(); void OnWorker(WorkerEvent*); void AddLog(std::wstring);
     void RefreshLyrics(bool revealNewest=false); void SelectSong(size_t); void SelectSegment(size_t); void CommitEdit(); void SaveDocument(); void PlaySelected(bool before=false); void PlayCursor(); void StopAudio(); void UpdateEditPlacement(); void NextSuspicious();
-    void OpenVideoExportForCurrentSong(); void ChooseVideoCover(); void ChooseVideoAlbumCover(); void ChooseVideoOutput(); void StartVideoExport(); void CancelVideoExport(); void OnExport(ExportProgress*);
+    Cinema songCinema_;
+    FRect cinemaButton_,projectButton_;
+    fs::path projectPath_;
+    std::string savedEdits_;
+    VideoProject ProjectState(const Cinema*,int)const;
+    std::string EditState()const;
+    bool LeaveProject();
+    void ProjectMenu();
+    void OpenProject();
+    bool SaveProject(HWND owner,bool saveAs=false,const Cinema* editing=nullptr,int frame=-1);
+    VideoExportJob CinemaJob()const;void EditCinema();void UploadMovie();
+    MovieEdit movie_,originalMovie_;
+    MoviePreview moviePreview_;
+    std::vector<MovieEdit> movieUndo_;
+    std::vector<BYTE> moviePixels_;
+    fs::path movieFolder_;
+    int movieFrame_{},markIn_{},markOut_{};
+    FRect movieLoad_,movieButtons_[22]{};
+    void LoadMovie(); void DrawMovie(float W,float H); void RefreshMovie();
+    void PollMovie(); void MovieAction(int); void ExportMovie();
+    void OpenVideoExportForCurrentSong(); void ChooseVideoCover(); void ChooseVideoAlbumCover(); void ChooseVideoOutput(); void ChooseVideoTextColor(); void StartVideoExport(); void CancelVideoExport(); void OnExport(ExportProgress*);
     void StartVideoPreview(); void StopVideoPreview(); void UpdateVideoPreview(); void AnalyzeVideoAudio(); void AnalyzeVideoImages(); void ApplySmartVisualTimeline(); void ApplyTatarusVisualTimeline(); void ApplyTatarusProduction(); void TrainTatarusBoundary(double seconds); void TrainTatarusStyle(double seconds, bool toggleTransition); void TrainTatarusImage(double seconds); fs::path DiscoverCover(const fs::path& audio,const fs::path& lyrics) const;
     bool PersistTatarusBrain(std::wstring_view context);
     void LoadSettings(); void SaveSettings();
@@ -87,6 +104,7 @@ private:
     FRect navTrans_,navEdit_,navVideo_,navSettings_,btnFile_,btnFolder_,btnOutput_,btnStart_,btnStop_,btnClear_,modelChip_,deviceChip_,computeChip_,languageChip_,watchChip_,overwriteChip_;
     FRect editorVideo_,editorRefresh_,editorSave_,editorApply_,editorApplyNext_,editorPlay_,editorBefore_,editorStop_,editorNext_,editorSuspicious_,timelineRect_;
     FRect videoPreviewRect_,videoChooseCover_,videoChooseAlbumCover_,videoUseAllImagesChip_,videoChooseOutput_,videoSmartCuts_,videoTatarusCuts_,videoTatarusProduce_,videoExport_,videoCancel_,videoPreviewPlay_,videoPreviewStop_,videoTimeline_;
+    FRect videoTextSmaller_,videoTextSize_,videoTextLarger_,videoTextColor_,videoTextHigher_,videoTextPosition_,videoTextLower_;
     std::deque<Job> jobs_; int activeJob_{-1}; int queueScroll_{}; std::wstring outputRoot_; fs::path queueOutputRoot_; std::wstring transcriptionMessage_{L"Bereit"}; std::wstring model_{L"large-v3"},device_{L"cpu"},compute_{L"int8"},language_{L"auto"}; bool watchEnabled_{true}, overwrite_{}; std::optional<fs::path> watchedRoot_;
     std::vector<std::wstring> log_; std::unique_ptr<JobController> worker_; bool backendReady_{};
     std::vector<fs::path> lyricFiles_; std::unique_ptr<LyricsDocument> doc_; std::optional<fs::path> latestLyricsPath_; int songIndex_{-1},segmentIndex_{-1},songScroll_{},segmentScroll_{}; bool onlySuspicious_{}; double cursorSeconds_{}; AudioPlayer audio_;
@@ -124,15 +142,17 @@ LRESULT App::Handle(UINT m,WPARAM w,LPARAM l){
     case WM_DPICHANGED:dpiScale_=HIWORD(w)/96.0f;videoPreviewDirty_=true;return 0;
     case WM_LBUTTONDOWN:OnClick(GET_X_LPARAM(l)/dpiScale_,GET_Y_LPARAM(l)/dpiScale_);return 0;
     case WM_MOUSEWHEEL:{POINT p{GET_X_LPARAM(l),GET_Y_LPARAM(l)};ScreenToClient(hwnd_,&p);OnWheel(GET_WHEEL_DELTA_WPARAM(w),p.x/dpiScale_,p.y/dpiScale_);return 0;}
-    case WM_RBUTTONDOWN:{const float x=GET_X_LPARAM(l)/dpiScale_,y=GET_Y_LPARAM(l)/dpiScale_;if(page_==Page::VideoExport&&videoTimeline_.Contains(x,y)&&videoDuration_>0){const double clicked=videoDuration_*std::clamp((x-videoTimeline_.l)/(videoTimeline_.r-videoTimeline_.l),0.f,1.f);TrainTatarusImage(clicked);}return 0;}
+    case WM_RBUTTONDOWN:{const float x=GET_X_LPARAM(l)/dpiScale_,y=GET_Y_LPARAM(l)/dpiScale_;if(movie_.path.empty()&&page_==Page::VideoExport&&videoTimeline_.Contains(x,y)&&videoDuration_>0){const double clicked=videoDuration_*std::clamp((x-videoTimeline_.l)/(videoTimeline_.r-videoTimeline_.l),0.f,1.f);TrainTatarusImage(clicked);}return 0;}
     case WM_KEYDOWN:OnKey(w);return 0;
     case WM_TIMER:
         if(w==42&&watchEnabled_&&watchedRoot_){const auto before=jobs_.size();ScanFolder(*watchedRoot_);if(jobs_.size()>before){AddLog(L"Watch: neue Audiodatei(en) erkannt.");if(worker_&&worker_->Running()&&backendReady_&&activeJob_<0)DispatchNext();else if(!worker_||!worker_->Running())StartQueue();}}
+        if(w==43&&(!movie_.path.empty()||songCinema_.Active())){PollMovie();return 0;}
         if(w==43&&videoPreviewPlaying_){const double elapsed=std::chrono::duration<double>(std::chrono::steady_clock::now()-videoPreviewStarted_).count();videoPreviewSeconds_=videoPreviewStartSeconds_+elapsed;if(videoPreviewSeconds_>=videoDuration_){videoPreviewSeconds_=videoDuration_;StopVideoPreview();}videoPreviewDirty_=true;InvalidateRect(hwnd_,nullptr,FALSE);}
         return 0;
     case WM_KG_WORKER_EVENT:OnWorker(reinterpret_cast<WorkerEvent*>(l));return 0;
     case WM_KG_EXPORT_EVENT:OnExport(reinterpret_cast<ExportProgress*>(l));return 0;
     case WM_CTLCOLOREDIT:{HDC dc=reinterpret_cast<HDC>(w);SetTextColor(dc,RGB(235,238,244));SetBkColor(dc,RGB(21,23,28));static HBRUSH b=CreateSolidBrush(RGB(21,23,28));return reinterpret_cast<LRESULT>(b);}
+    case WM_CLOSE:if(!LeaveProject())return 0;break;
     case WM_DESTROY:SaveSettings();PersistTatarusBrain(L"Programmende");if(worker_)worker_->Stop();if(videoExporter_)videoExporter_->Cancel();audio_.Stop();if(editFont_)DeleteObject(editFont_);DiscardDevice();OleUninitialize();PostQuitMessage(0);return 0;
     }
     return DefWindowProcW(hwnd_,m,w,l);
@@ -146,7 +166,7 @@ void App::Draw(){CreateDevice();if(!rt_)return;RECT rc;GetClientRect(hwnd_,&rc);
     brush_->SetColor(D2D1::ColorF(0.07f,0.14f,0.17f,0.45f));for(int i=0;i<80;++i){float x=210.f+i*(W-230.f)/80.f;float amp=8.f+18.f*std::abs(std::sin(i*0.37f));rt_->DrawLine(D2D1::Point2F(x,93-amp),D2D1::Point2F(x,93+amp),brush_.Get(),1);}
     DrawHeader();DrawNav();if(page_==Page::Transcribe)DrawTranscribe();else if(page_==Page::Editor)DrawEditor();else if(page_==Page::VideoExport)DrawVideoExport();else DrawSettings();DrawFooter();HRESULT hr=rt_->EndDraw();if(hr==D2DERR_RECREATE_TARGET)DiscardDevice();}
 void App::DrawHeader(){RECT rc;GetClientRect(hwnd_,&rc);float W=rc.right/dpiScale_;Fill({18,16,W-18,78},D2D1::ColorF(0.04f,0.045f,0.054f,0.98f),12);Stroke({18,16,W-18,78},th_.line,1,12);Text(L"KG",{35,23,92,69},26,th_.cyan,DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_FONT_WEIGHT_BOLD);Text(L"KLANGGEIST",{100,22,300,49},21,th_.text,DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_FONT_WEIGHT_BOLD);Text(L"LYRICS STUDIO // LOCAL WHISPER LAB",{100,48,420,68},10,th_.muted);Text(L"Gedanke → Klang → Text",{W-330,25,W-40,65},13,th_.muted,DWRITE_TEXT_ALIGNMENT_TRAILING,DWRITE_FONT_WEIGHT_SEMI_BOLD);}
-void App::DrawNav(){RECT rc;GetClientRect(hwnd_,&rc);float H=rc.bottom/dpiScale_;Fill({18,92,186,H-42},th_.panel,12);navTrans_={30,112,174,154};navEdit_={30,163,174,205};navVideo_={30,214,174,256};navSettings_={30,265,174,307};auto nav=[&](std::wstring_view t,FRect r,Page p){if(page_==p){Fill(r,D2D1::ColorF(0.06f,0.20f,0.24f,1),8);Stroke(r,th_.cyan,1,8);}Text(t,r,13,page_==p?th_.cyan:th_.muted,DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_FONT_WEIGHT_SEMI_BOLD);};nav(L"TRANSKRIBIEREN",navTrans_,Page::Transcribe);nav(L"LYRICS EDITOR",navEdit_,Page::Editor);nav(L"VIDEO EXPORT",navVideo_,Page::VideoExport);nav(L"SETTINGS",navSettings_,Page::Settings);std::wstring backend=L"OFFLINE";D2D1_COLOR_F statusColor=th_.muted;if(backendReady_){backend=L"WHISPER BEREIT";statusColor=th_.ok;}else if(worker_&&worker_->Running()){backend=L"MODELL LÄDT";statusColor=th_.warn;}Text(backend,{30,H-105,174,H-80},11,statusColor,DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_FONT_WEIGHT_BOLD);Text(L"Native Win32 UI",{30,H-78,174,H-55},10,th_.muted,DWRITE_TEXT_ALIGNMENT_CENTER);}
+void App::DrawNav(){RECT rc;GetClientRect(hwnd_,&rc);float H=rc.bottom/dpiScale_;Fill({18,92,186,H-42},th_.panel,12);navTrans_={30,112,174,154};navEdit_={30,163,174,205};navVideo_={30,214,174,256};navSettings_={30,265,174,307};auto nav=[&](std::wstring_view t,FRect r,Page p){if(page_==p){Fill(r,D2D1::ColorF(0.06f,0.20f,0.24f,1),8);Stroke(r,th_.cyan,1,8);}Text(t,r,13,page_==p?th_.cyan:th_.muted,DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_FONT_WEIGHT_SEMI_BOLD);};nav(L"TRANSKRIBIEREN",navTrans_,Page::Transcribe);nav(L"LYRICS EDITOR",navEdit_,Page::Editor);nav(L"VIDEO EDITOR",navVideo_,Page::VideoExport);nav(L"SETTINGS",navSettings_,Page::Settings);std::wstring backend=L"OFFLINE";D2D1_COLOR_F statusColor=th_.muted;if(backendReady_){backend=L"WHISPER BEREIT";statusColor=th_.ok;}else if(worker_&&worker_->Running()){backend=L"MODELL LÄDT";statusColor=th_.warn;}Text(backend,{30,H-105,174,H-80},11,statusColor,DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_FONT_WEIGHT_BOLD);Text(L"Native Win32 UI",{30,H-78,174,H-55},10,th_.muted,DWRITE_TEXT_ALIGNMENT_CENTER);}
 void App::DrawTranscribe(){RECT rc;GetClientRect(hwnd_,&rc);float W=rc.right/dpiScale_,H=rc.bottom/dpiScale_;float x=204;
     Text(L"WHISPER TRANSCRIPTION",{x,96,W-30,126},18,th_.text,DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_FONT_WEIGHT_BOLD);Text(L"Einzeldatei oder kompletter Ordner – rekursiv, automatisch, wiederaufnehmbar.",{x,124,W-30,150},11,th_.muted);
     btnFile_={x,162,x+145,202};btnFolder_={x+157,162,x+315,202};btnOutput_={x+327,162,x+495,202};btnStart_={W-300,162,W-180,202};btnStop_={W-168,162,W-50,202};Button(L"+ DATEI",btnFile_);Button(L"+ ORDNER",btnFolder_);Button(L"AUSGABE",btnOutput_);Button(L"START",btnStart_,true);Button(L"STOP",btnStop_,false,true);
@@ -169,16 +189,296 @@ void App::DrawEditor(){RECT rc;GetClientRect(hwnd_,&rc);float W=rc.right/dpiScal
     by+=54;editorNext_={bx,by,bx+175,by+34};editorSuspicious_={bx+185,by,editp.r-14,by+34};Button(L"NÄCHSTE PRÜFSTELLE",editorNext_);Chip(onlySuspicious_?L"✓ NUR PRÜFSTELLEN":L"ALLE SEGMENTE",editorSuspicious_,onlySuspicious_);
     UpdateEditPlacement();
 }
+#include "video_project_ui.inl"
+VideoExportJob App::CinemaJob()const{
+    VideoExportJob job;
+    job.preset=videoPreset_;
+    if(!movie_.path.empty()){
+        job.movie=movie_;
+        job.cinema=movie_.cinema;
+        job.cinema.cuts.clear();
+        int at=0;
+        for(auto span:movie_.spans){
+            if(at)job.cinema.cuts.push_back(at/30.);
+            at+=span.end-span.first;
+        }
+    }else{
+        job.audioPath=videoAudioPath_;job.lyricsJsonPath=videoLyricsPath_;
+        job.coverPath=videoCoverPath_;job.visualTimeline=videoVisualTimeline_;
+        if(job.visualTimeline.Empty())job.visualTimeline=BuildEvenVisualTimeline(videoImages_,videoDuration_);
+        job.cinema=songCinema_;
+        job.cinema.sections.clear();job.cinema.cuts.clear();
+        for(auto& s:videoSongStructure_.sections)job.cinema.sections.push_back({s.start,s.end,int(s.type)});
+        for(auto& clip:job.visualTimeline.clips)if(clip.start>0)job.cinema.cuts.push_back(clip.start);
+    }
+    return job;
+}
+void App::EditCinema(){
+    const bool song=movie_.path.empty();
+    if(song&&(!doc_||videoAudioPath_.empty()||videoImages_.empty())){
+        MessageBoxW(hwnd_,L"Bitte zuerst ein Video laden oder im Lyrics Editor einen Song öffnen und Bilder wählen.",
+                    L"Cinema Studio",MB_ICONINFORMATION);return;
+    }
+    StopVideoPreview();
+    CinemaDialog editor;
+    editor.OnSave([this,song](HWND owner,const Cinema& state,int frame){
+        if(!SaveProject(owner,false,&state,frame))return false;
+        if(song){songCinema_=state;videoPreviewSeconds_=frame/30.;}
+        else {movieUndo_.push_back(movie_);movie_.cinema=state;movieFrame_=frame;}
+        return true;
+    });
+    Cinema result;
+    if(editor.Edit(hwnd_,CinemaJob(),song?doc_.get():nullptr,song?int(std::lround(videoPreviewSeconds_*30)):movieFrame_,result)){
+        if(song)songCinema_=std::move(result);
+        else{movieUndo_.push_back(movie_);movie_.cinema=std::move(result);}
+        videoExportMessage_=L"Cinema Studio · Änderungen übernommen";
+    }
+    if(song){videoPreviewDirty_=true;videoPreviewBitmap_.Reset();moviePixels_.clear();}
+    else RefreshMovie();
+    InvalidateRect(hwnd_,nullptr,FALSE);
+}
+void App::UploadMovie(){
+    if(!videoPreviewBitmap_&&!moviePixels_.empty()){
+        const auto props=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_IGNORE));
+        rt_->CreateBitmap(D2D1::SizeU(768,432),moviePixels_.data(),768*4,props,videoPreviewBitmap_.GetAddressOf());
+    }
+}
+
+void App::LoadMovie(){
+    if(videoExporter_->Running()) return;
+    if(videoPreviewPlaying_) StopVideoPreview();
+    ComPtr<IFileOpenDialog> dialog;
+    if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(dialog.GetAddressOf())))) return;
+    COMDLG_FILTERSPEC types[]={{L"Video",L"*.mp4;*.mov;*.m4v;*.mkv;*.webm;*.avi;*.wmv;*.mts;*.m2ts;*.mpg;*.mpeg"},{L"Alle Dateien",L"*.*"}};
+    dialog->SetFileTypes(2,types);
+    if(FAILED(dialog->Show(hwnd_))) return;
+    ComPtr<IShellItem> item;
+    PWSTR name{};
+    if(FAILED(dialog->GetResult(item.GetAddressOf())) || FAILED(item->GetDisplayName(SIGDN_FILESYSPATH,&name))) return;
+    MovieEdit next;
+    next.path=name;
+    CoTaskMemFree(name);
+    if(!ProbeMovie(next)){
+        MessageBoxW(hwnd_,L"FFmpeg konnte keine Videospur mit gültiger Dauer öffnen.",L"Video laden",MB_ICONERROR);
+        return;
+    }
+    if(!LeaveProject())return;
+    StopVideoPreview();
+    moviePixels_.clear();
+    projectPath_.clear();movie_=next;
+    originalMovie_=next;
+    movieUndo_.clear();
+    movieFrame_=markIn_=0;
+    markOut_=movie_.Frames();
+    movieFolder_=videoOutputRoot_.empty()?movie_.path.parent_path():fs::path(videoOutputRoot_);
+    videoExportProgress_=0;
+    videoExportState_=ExportState::Idle;
+    savedEdits_=EditState();
+    videoExportMessage_=L"IN und OUT setzen, dann Auswahl behalten oder ausschneiden.";
+    videoPreviewBitmap_.Reset();
+    RefreshMovie();
+}
+
+void App::RefreshMovie(){
+    StopVideoPreview();
+    movieFrame_=std::clamp(movieFrame_,0,movie_.Frames());
+    moviePreview_.Start(CinemaJob(),nullptr,movieFrame_,false);
+    InvalidateRect(hwnd_,nullptr,FALSE);
+}
+
+void App::PollMovie(){
+    int frame{};
+    bool done{};
+    std::wstring error;
+    std::vector<BYTE> pixels;
+    if(!moviePreview_.Poll(pixels,frame,done,error)) return;
+    if(!pixels.empty()){
+        moviePixels_=std::move(pixels);
+        videoPreviewBitmap_.Reset();
+        if(videoPreviewPlaying_){
+            if(movie_.path.empty())videoPreviewSeconds_=frame/30.;
+            else movieFrame_=frame;
+        }
+    }
+    if(!error.empty()) videoExportMessage_=error;
+    if(done){
+        if(videoPreviewPlaying_ && error.empty()){
+            if(movie_.path.empty())videoPreviewSeconds_=videoDuration_;
+            else movieFrame_=movie_.Frames();
+        }
+        videoPreviewPlaying_=false;
+    }
+    InvalidateRect(hwnd_,nullptr,FALSE);
+}
+
+void App::DrawMovie(float W,float H){
+    const float left=204,right=W-30,split=right-360;
+    const float l=split+16,r=right-16,mid=(l+r)/2;
+    const float bottom=H-78;
+    Fill({split,162,right,bottom},th_.panel,10);
+    const float w=std::min(split-left-18,(bottom-318)*16/9);
+    const float x=(left+split-18-w)/2;
+    videoPreviewRect_={x,162,x+w,162+w*9/16};
+    Fill(videoPreviewRect_,D2D1::ColorF(0,0,0),4);
+    UploadMovie();
+    if(videoPreviewBitmap_) rt_->DrawBitmap(videoPreviewBitmap_.Get(),videoPreviewRect_.D2D());
+    float y=videoPreviewRect_.b+12;
+    auto button=[&](int i,std::wstring label,float a,float b,bool active=false){
+        movieButtons_[i]={a,y,b,y+30};
+        Button(label,movieButtons_[i],active);
+    };
+    button(0,videoPreviewPlaying_?L"PAUSE":L"▶ PLAY",left,left+94,true);
+    button(1,L"|◀",left+100,left+144);
+    button(2,L"◀",left+150,left+194);
+    button(3,L"▶",left+200,left+244);
+    Text(FormatTime(movieFrame_/30.0,true)+L" / "+FormatTime(movie_.Duration(),true),
+        {left+248,y,split-18,y+30},11,th_.text,DWRITE_TEXT_ALIGNMENT_TRAILING);
+    y+=42;
+    videoTimeline_={left,y,split-18,y+26};
+    Fill(videoTimeline_,th_.panel2,4);
+    auto pos=[&](int frame){return left+(split-18-left)*static_cast<float>(frame)/static_cast<float>(movie_.Frames());};
+    Fill({pos(markIn_),y,pos(markOut_),y+26},D2D1::ColorF(th_.cyan.r,th_.cyan.g,th_.cyan.b,0.35f),3);
+    int end=0;
+    for(auto span:movie_.spans){
+        end+=span.end-span.first;
+        Fill({pos(end)-1,y+15,pos(end)+1,y+26},th_.violet,0);
+    }
+    Fill({pos(movieFrame_)-2,y-4,pos(movieFrame_)+2,y+30},th_.text,1);
+    Text(L"Klick = Position   ·   ← / → Einzelbild   ·   I / O Marken   ·   Leertaste = Play / Pause",
+         {left,y+30,split-18,y+54},10,th_.muted);
+    y+=60;
+    const float third=(split-18-left)/3;
+    button(19,L"FEUER",left,left+third-4,movie_.cinema.layers[Fire].enabled);
+    button(20,L"NEBEL",left+third+2,left+2*third-2,movie_.cinema.layers[Fog].enabled);
+    button(21,L"GLITZER",left+2*third+4,split-18,movie_.cinema.layers[Glitter].enabled);
+    y=172;
+    Text(movie_.path.filename().wstring(),{l,y,r,y+22},12,th_.text);y+=26;
+    button(4,L"IN  "+FormatTime(markIn_/30.0,true),l,mid-4);
+    button(5,L"OUT  "+FormatTime(markOut_/30.0,true),mid+4,r);
+    y+=36;
+    button(6,L"NUR AUSWAHL",l,mid-4);
+    button(7,L"AUSSCHNEIDEN",mid+4,r);
+    y+=36;
+    button(8,L"RÜCKGÄNGIG",l,mid-4,!movieUndo_.empty());
+    button(9,L"ORIGINAL",mid+4,r);
+    y+=38;
+    Text(movie_.audio?std::wstring(L"TON  ·  ")+(movie_.cinema.gainDb>0?L"+":L"")+std::to_wstring(movie_.cinema.gainDb)+L" dB":L"KEINE TONSPUR",{l,y,mid,y+30},10,th_.muted);
+    if(movie_.audio){
+        button(10,L"−",mid-28,mid+10);button(11,L"+",mid+16,mid+54);
+        button(12,L"STUMM",mid+60,r,movie_.cinema.mute);
+    }
+    y+=38;
+    button(13,L"SCHWARZWEISS",l,mid-4,movie_.cinema.layers[Mono].enabled);
+    button(14,L"LEBENDIG",mid+4,r,movie_.cinema.layers[Vivid].enabled);
+    y+=36;
+    button(15,L"VIGNETTE",l,mid-4,movie_.cinema.layers[Vignette].enabled);
+    button(16,L"SPIEGELN",mid+4,r,movie_.cinema.layers[Mirror].enabled);
+    y+=36;
+    button(17,L"EIN- / AUSBLENDEN",l,r,movie_.cinema.layers[Fade].enabled);
+    y+=40;
+    button(18,L"VIDEO-ORDNER",l,r);
+    y+=34;
+    Text(movieFolder_.wstring(),{l,y,r,y+22},10,th_.muted);y+=24;
+    Text(L"FAST FFmpeg  ·  MP4  ·  30 FPS",{l,y,r,y+22},10,th_.cyan);y+=24;
+    Text(videoExportMessage_,{l,y,r,y+40},10,th_.text);
+    Progress({l,y+44,r,y+52},static_cast<float>(videoExportProgress_),th_.cyan);
+}
+
+void App::MovieAction(int i){
+    if(i==0){
+        if(videoPreviewPlaying_) StopVideoPreview(); else StartVideoPreview();
+        return;
+    }
+    if(i==18){
+        if(auto folder=PickFolder(L"Video-Ausgabeordner auswählen")) movieFolder_=*folder;
+        return;
+    }
+    if(i>=10 && i<=12 && !movie_.audio) return;
+    if(i==4 || i==5){
+        videoExportMessage_=L"Auswahl mit NUR AUSWAHL oder AUSSCHNEIDEN anwenden.";
+        if(i==4 && movieFrame_<markOut_) markIn_=movieFrame_;
+        else if(i==5 && movieFrame_>markIn_) markOut_=movieFrame_;
+        else videoExportMessage_=L"IN muss vor OUT liegen.";
+        return;
+    }
+    if(i==1) movieFrame_=0;
+    else if(i==2) --movieFrame_;
+    else if(i==3) ++movieFrame_;
+    else if(i==8){
+        if(movieUndo_.empty()) return;
+        movie_=movieUndo_.back();
+        movieUndo_.pop_back();
+        markIn_=0;markOut_=movie_.Frames();
+    }else{
+        auto next=movie_;
+        switch(i){
+        case 6:case 7:
+            if(!next.Cut(markIn_,markOut_,i==6)){
+                videoExportMessage_=L"Teilbereich wählen (max. 100 Abschnitte).";
+                return;
+            }
+            movieFrame_=i==6?0:markIn_;
+            markIn_=0;markOut_=next.Frames();
+            break;
+        case 9:next=originalMovie_;movieFrame_=markIn_=0;markOut_=next.Frames();break;
+        case 10:next.cinema.gainDb=std::max(-60,next.cinema.gainDb-1);next.cinema.mute=false;break;
+        case 11:next.cinema.gainDb=std::min(MovieEdit::maxGainDb,next.cinema.gainDb+1);next.cinema.mute=false;break;
+        case 12:next.cinema.mute=!next.cinema.mute;break;
+        case 13:next.cinema.Toggle(Mono);break;
+        case 14:next.cinema.Toggle(Vivid);break;
+        case 15:next.cinema.Toggle(Vignette);break;
+        case 16:next.cinema.Toggle(Mirror);break;
+        case 19:next.cinema.Toggle(Fire);break;
+        case 20:next.cinema.Toggle(Fog);break;
+        case 21:next.cinema.Toggle(Glitter);break;
+        case 17:next.cinema.Toggle(Fade);break;
+        default:return;
+        }
+        movieUndo_.push_back(movie_);
+        movie_=std::move(next);
+        if(!videoExporter_->Running()) videoExportMessage_=L"Änderung übernommen · "+FormatTime(movie_.Duration(),true);
+    }
+    if(videoPreviewPlaying_ && i>=10) StartVideoPreview();
+    else RefreshMovie();
+}
+
+void App::ExportMovie(){
+    if(videoExporter_->Running()) return;
+    StopVideoPreview();
+    auto job=CinemaJob();
+    const auto base=movie_.path.stem().wstring()+L"_bearbeitet";
+    job.outputPath=movieFolder_/(base+L".mp4");
+    std::error_code ec;
+    for(int n=2;fs::exists(job.outputPath,ec);++n)
+        job.outputPath=movieFolder_/(base+L"_"+std::to_wstring(n)+L".mp4");
+    std::wstring error;
+    if(!videoExporter_->Start(std::move(job),error)) MessageBoxW(hwnd_,error.c_str(),L"Videoexport",MB_ICONERROR);
+}
+
 void App::DrawVideoExport(){
     RECT rc;GetClientRect(hwnd_,&rc);const float W=rc.right/dpiScale_,H=rc.bottom/dpiScale_;const float x=204;
-    Text(L"VIDEO EXPORT",{x,96,W-30,126},18,th_.text,DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_FONT_WEIGHT_BOLD);
-    Text(L"TATARUS v2.1.2 · FAST Render Engine · Diversity Planner · Visual Intelligence",{x,124,W-30,150},11,th_.muted);
+    Text(L"VIDEO EDITOR",{x,96,W-30,126},18,th_.text,DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_FONT_WEIGHT_BOLD);
+    Text(movie_.path.empty()?L"Song & Bilder":L"FAST FFmpeg · Videoschnitt",{x,124,W-30,150},11,th_.muted);
     videoCancel_={W-328,105,W-208,140};videoExport_={W-198,105,W-46,140};Button(L"ABBRECHEN",videoCancel_,false,true);Button(L"EXPORTIEREN",videoExport_,true);
 
+    projectButton_={W-794,105,W-676,140};
+    Button(L"PROJEKT ▾",projectButton_,!projectPath_.empty());
+    cinemaButton_={W-666,105,W-510,140};
+    Button(L"CINEMA STUDIO",cinemaButton_,movie_.path.empty()?songCinema_.Active():movie_.cinema.Active());
+    movieLoad_={W-500,105,W-338,140};
+    Button(L"VIDEO LADEN",movieLoad_,movie_.path.empty());
+    if(!movie_.path.empty()){DrawMovie(W,H);return;}
     const float sideWidth=420.0f;const float rightX=W-sideWidth-30.0f;const float availableW=rightX-x-18.0f;const float availableH=H-330.0f;
     const float previewW=std::max(320.0f,std::min(availableW,availableH*16.0f/9.0f));const float previewH=previewW*9.0f/16.0f;const float previewLeft=x+(availableW-previewW)*0.5f;
     videoPreviewRect_={previewLeft,162,previewLeft+previewW,162+previewH};Fill(videoPreviewRect_,D2D1::ColorF(0.015f,0.018f,0.023f,1),8);Stroke(videoPreviewRect_,th_.line,1,8);
-    if(videoPreviewDirty_)UpdateVideoPreview();if(videoPreviewBitmap_)rt_->DrawBitmap(videoPreviewBitmap_.Get(),videoPreviewRect_.D2D(),1.0f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);else Text(videoImages_.empty()?L"BILDER WÄHLEN":L"VORSCHAU WIRD VORBEREITET",videoPreviewRect_,14,th_.muted,DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_FONT_WEIGHT_SEMI_BOLD);
+    if(songCinema_.Active() && doc_ && !videoImages_.empty()){
+        if(videoPreviewDirty_){
+            videoPreviewDirty_=false;
+            moviePreview_.Start(CinemaJob(),doc_.get(),int(videoPreviewSeconds_*30),videoPreviewPlaying_);
+        }
+        UploadMovie();
+    }else if(videoPreviewDirty_)UpdateVideoPreview();
+    if(videoPreviewBitmap_)rt_->DrawBitmap(videoPreviewBitmap_.Get(),videoPreviewRect_.D2D(),1.0f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);else Text(videoImages_.empty()?L"BILDER WÄHLEN":L"VORSCHAU WIRD VORBEREITET",videoPreviewRect_,14,th_.muted,DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_FONT_WEIGHT_SEMI_BOLD);
 
     const float controlsY=videoPreviewRect_.b+18;videoPreviewPlay_={videoPreviewRect_.l,controlsY,videoPreviewRect_.l+105,controlsY+34};videoPreviewStop_={videoPreviewRect_.l+113,controlsY,videoPreviewRect_.l+205,controlsY+34};Button(videoPreviewPlaying_?L"▶ LÄUFT":L"▶ PLAY",videoPreviewPlay_,videoPreviewPlaying_);Button(L"■ STOP",videoPreviewStop_);
     videoTimeline_={videoPreviewRect_.l+220,controlsY+4,videoPreviewRect_.r,controlsY+29};Fill(videoTimeline_,th_.panel2,5);
@@ -207,15 +507,35 @@ void App::DrawVideoExport(){
     videoChooseOutput_={l,sy,r,sy+34};Button(L"VIDEO-ORDNER",videoChooseOutput_);sy+=38;
     Text(videoOutputPath_.empty()?L"Ziel: —":L"Ziel: "+videoOutputPath_.wstring(),{l,sy,r,sy+20},9,th_.muted);sy+=26;
     Text(L"PRESET",{l,sy,l+60,sy+20},9,th_.muted);Text(videoPreset_.name,{l+64,sy,r,sy+20},11,th_.cyan,DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_FONT_WEIGHT_SEMI_BOLD);sy+=26;
-    Chip(L"MP4 · 1080P · 30 FPS",{l,sy,r,sy+30},true);sy+=36;
-    Text(L"Timeline: Shift=Cut · Ctrl=Transition · Alt=Motion · Rechts=Bild",{l,sy,r,sy+20},8.5f,th_.muted);sy+=24;
+    Chip(L"MP4 · 1080P · 30 FPS",{l,sy,r,sy+30},true);sy+=38;
+
+    const float settingLabelRight=l+116;const float settingControlsLeft=settingLabelRight+8;
+    Text(L"SCHRIFTGRÖSSE",{l,sy,settingLabelRight,sy+30},9,th_.muted);
+    videoTextSmaller_={settingControlsLeft,sy,settingControlsLeft+38,sy+30};
+    videoTextSize_={settingControlsLeft+44,sy,r-44,sy+30};
+    videoTextLarger_={r-38,sy,r,sy+30};
+    Button(L"−",videoTextSmaller_);Chip(std::to_wstring(static_cast<int>(std::lround(videoPreset_.lyricsScale*100.0f)))+L" %",videoTextSize_,true);Button(L"+",videoTextLarger_);sy+=36;
+
+    Text(L"TEXTFARBE",{l,sy,settingLabelRight,sy+30},9,th_.muted);
+    videoTextColor_={settingControlsLeft,sy,r,sy+30};
+    Fill(videoTextColor_,th_.panel2,7);Stroke(videoTextColor_,th_.line,1,7);
+    const auto selectedColor=D2D1::ColorF(videoPreset_.lyricsColor.red,videoPreset_.lyricsColor.green,videoPreset_.lyricsColor.blue,1.0f);
+    Fill({videoTextColor_.l+9,videoTextColor_.t+7,videoTextColor_.l+31,videoTextColor_.b-7},selectedColor,4);
+    Text(VideoColorHex(videoPreset_.lyricsColor),{videoTextColor_.l+38,videoTextColor_.t,videoTextColor_.r-8,videoTextColor_.b},11,th_.text,DWRITE_TEXT_ALIGNMENT_CENTER,DWRITE_FONT_WEIGHT_SEMI_BOLD);sy+=36;
+
+    Text(L"POSITION",{l,sy,settingLabelRight,sy+30},9,th_.muted);
+    videoTextHigher_={settingControlsLeft,sy,settingControlsLeft+38,sy+30};
+    videoTextPosition_={settingControlsLeft+44,sy,r-44,sy+30};
+    videoTextLower_={r-38,sy,r,sy+30};
+    Button(L"▲",videoTextHigher_);Chip(std::to_wstring(static_cast<int>(std::lround(videoPreset_.lyricsPosition*100.0f)))+L" %",videoTextPosition_,true);Button(L"▼",videoTextLower_);sy+=38;
+    if(side.b-sy>=112.0f){Text(L"Timeline: Shift=Cut · Ctrl=Transition · Alt=Motion · Rechts=Bild",{l,sy,r,sy+20},8.5f,th_.muted);sy+=24;}
 
     const float statusTop=std::max(sy+4,side.b-82);if(statusTop>sy+4)Stroke({l,sy,r,sy+1},th_.line,1,0);
     Text(videoExportMessage_,{l,statusTop,r,statusTop+36},9,videoExportState_==ExportState::Error?th_.danger:videoExportState_==ExportState::Done?th_.ok:th_.muted);
     Progress({l,side.b-36,r,side.b-28},static_cast<float>(videoExportProgress_),videoExportState_==ExportState::Error?th_.danger:th_.cyan);Text(std::to_wstring(static_cast<int>(videoExportProgress_*100.0))+L" %",{l,side.b-27,r,side.b-7},9,th_.muted,DWRITE_TEXT_ALIGNMENT_TRAILING);
 }
 void App::DrawSettings(){RECT rc;GetClientRect(hwnd_,&rc);float W=rc.right/dpiScale_;float x=204;Text(L"SETTINGS",{x,96,W-30,126},18,th_.text,DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_FONT_WEIGHT_BOLD);Fill({x,160,W-30,600},th_.panel,10);Stroke({x,160,W-30,600},th_.line,1,10);Text(L"WHISPER BACKEND",{x+24,180,x+250,210},11,th_.muted,DWRITE_TEXT_ALIGNMENT_LEADING,DWRITE_FONT_WEIGHT_BOLD);Text(L"Inference: faster-whisper / CTranslate2. UI und Audio sind rein native Windows-C++-Komponenten.",{x+24,218,W-60,248},12,th_.text);Text(L"Model",{x+24,280,x+130,310},11,th_.muted);Text(model_,{x+160,280,x+340,310},12,th_.cyan);Text(L"Device",{x+24,320,x+130,350},11,th_.muted);Text(device_,{x+160,320,x+340,350},12,th_.text);Text(L"Compute",{x+24,360,x+130,390},11,th_.muted);Text(compute_,{x+160,360,x+340,390},12,th_.text);Text(L"Language",{x+24,400,x+130,430},11,th_.muted);Text(language_,{x+160,400,x+340,430},12,th_.text);Text(L"Cache",{x+24,440,x+130,470},11,th_.muted);Text(fs::path(ExeDirectory()).append(L".hf\\hub").wstring(),{x+160,440,W-60,470},11,th_.muted);Text(L"Videoausgabe",{x+24,490,x+140,520},11,th_.muted);Text(videoOutputRoot_,{x+160,490,W-60,520},11,th_.text);Text(L"Cover-Suche",{x+24,530,x+140,560},11,th_.muted);Text(coverRoot_.empty()?L"Noch kein Cover-Ordner gespeichert":coverRoot_,{x+160,530,W-60,560},11,coverRoot_.empty()?th_.muted:th_.text);}
-void App::DrawFooter(){RECT rc;GetClientRect(hwnd_,&rc);float W=rc.right/dpiScale_,H=rc.bottom/dpiScale_;Text(L"KLANGGEIST 2.1.2 // native C++20 // TATARUS FAST Render Engine // Whisper large-v3",{204,H-37,W-30,H-14},9,th_.muted,DWRITE_TEXT_ALIGNMENT_TRAILING);}
+void App::DrawFooter(){RECT rc;GetClientRect(hwnd_,&rc);float W=rc.right/dpiScale_,H=rc.bottom/dpiScale_;Text(L"KLANGGEIST 2.2.6 // native C++20 // TATARUS FAST Render Engine // Whisper large-v3",{204,H-37,W-30,H-14},9,th_.muted,DWRITE_TEXT_ALIGNMENT_TRAILING);}
 
 std::optional<fs::path> App::PickAudioFile(){ComPtr<IFileOpenDialog>d;if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(d.GetAddressOf()))))return{};COMDLG_FILTERSPEC f[]={{L"Audio / Video",L"*.mp3;*.wav;*.flac;*.m4a;*.aac;*.ogg;*.opus;*.wma;*.mp4;*.mkv;*.webm"},{L"Alle Dateien",L"*.*"}};d->SetFileTypes(2,f);if(FAILED(d->Show(hwnd_)))return{};ComPtr<IShellItem>item;d->GetResult(item.GetAddressOf());PWSTR p=nullptr;item->GetDisplayName(SIGDN_FILESYSPATH,&p);fs::path out=p;CoTaskMemFree(p);return out;}
 std::optional<fs::path> App::PickCoverFile(){ComPtr<IFileOpenDialog>d;if(FAILED(CoCreateInstance(CLSID_FileOpenDialog,nullptr,CLSCTX_INPROC_SERVER,IID_PPV_ARGS(d.GetAddressOf()))))return{};COMDLG_FILTERSPEC f[]={{L"Cover-Bilder",L"*.png;*.jpg;*.jpeg;*.bmp;*.tif;*.tiff;*.webp"},{L"Alle Dateien",L"*.*"}};d->SetFileTypes(2,f);d->SetTitle(L"Cover für das Lyrics-Video auswählen");if(FAILED(d->Show(hwnd_)))return{};ComPtr<IShellItem>item;d->GetResult(item.GetAddressOf());PWSTR p=nullptr;item->GetDisplayName(SIGDN_FILESYSPATH,&p);fs::path out=p;CoTaskMemFree(p);return out;}
@@ -329,7 +649,9 @@ fs::path App::DiscoverCover(const fs::path& audio,const fs::path& lyrics)const{
     return{};
 }
 void App::OpenVideoExportForCurrentSong(){if(!doc_){MessageBoxW(hwnd_,L"Bitte zuerst im Lyrics Editor einen Song auswählen.",L"Video Export",MB_OK|MB_ICONINFORMATION);return;}CommitEdit();if(doc_->Dirty()){std::wstring error;if(!doc_->Save(error)){MessageBoxW(hwnd_,error.c_str(),L"Lyrics speichern",MB_OK|MB_ICONERROR);return;}}
-    videoAudioPath_=doc_->AudioPath();videoLyricsPath_=doc_->JsonPath();videoDuration_=doc_->Duration();videoAudioAnalysis_={};videoSongStructure_={};videoPreviewSeconds_=doc_->Segments().empty()?0.0:std::min(videoDuration_,doc_->Segments().front().start+0.35);videoCoverPath_=DiscoverCover(videoAudioPath_,videoLyricsPath_);videoAlbumCoverPath_=videoCoverPath_;videoImages_.clear();videoImageProfiles_.clear();if(!videoCoverPath_.empty())videoImages_.push_back(videoCoverPath_);AnalyzeVideoImages();videoVisualTimeline_=BuildEvenVisualTimeline(videoImages_,videoDuration_);AnalyzeVideoAudio();if(videoOutputRoot_.empty())videoOutputRoot_=(fs::path(outputRoot_).parent_path()/L"videos").wstring();videoOutputPath_=fs::path(videoOutputRoot_)/(videoAudioPath_.stem().wstring()+L".mp4");videoExportState_=ExportState::Idle;videoExportProgress_=0;videoExportMessage_=videoImages_.empty()?L"Bitte Bilder wählen.":L"Startbild automatisch gefunden. Bereit zum Export.";previewRenderer_.reset();previewLoadedCover_.clear();videoPreviewBitmap_.Reset();videoPreviewDirty_=true;StopAudio();page_=Page::VideoExport;ShowWindow(edit_,SW_HIDE);SaveSettings();InvalidateRect(hwnd_,nullptr,FALSE);
+    if(!LeaveProject())return;
+    StopVideoPreview();projectPath_.clear(); movie_={};songCinema_={};moviePixels_.clear();movieUndo_.clear();
+    videoAudioPath_=doc_->AudioPath();videoLyricsPath_=doc_->JsonPath();videoDuration_=doc_->Duration();videoAudioAnalysis_={};videoSongStructure_={};videoPreviewSeconds_=doc_->Segments().empty()?0.0:std::min(videoDuration_,doc_->Segments().front().start+0.35);videoCoverPath_=DiscoverCover(videoAudioPath_,videoLyricsPath_);videoAlbumCoverPath_=videoCoverPath_;videoImages_.clear();videoImageProfiles_.clear();if(!videoCoverPath_.empty())videoImages_.push_back(videoCoverPath_);AnalyzeVideoImages();videoVisualTimeline_=BuildEvenVisualTimeline(videoImages_,videoDuration_);AnalyzeVideoAudio();if(videoOutputRoot_.empty())videoOutputRoot_=(fs::path(outputRoot_).parent_path()/L"videos").wstring();videoOutputPath_=fs::path(videoOutputRoot_)/(videoAudioPath_.stem().wstring()+L".mp4");videoExportState_=ExportState::Idle;videoExportProgress_=0;videoExportMessage_=videoImages_.empty()?L"Bitte Bilder wählen.":L"Startbild automatisch gefunden. Bereit zum Export.";previewRenderer_.reset();previewLoadedCover_.clear();videoPreviewBitmap_.Reset();videoPreviewDirty_=true;StopAudio();page_=Page::VideoExport;ShowWindow(edit_,SW_HIDE);savedEdits_=EditState();SaveSettings();InvalidateRect(hwnd_,nullptr,FALSE);
 }
 void App::ChooseVideoCover(){
     auto images=PickImageFiles();if(images.empty())return;
@@ -360,7 +682,17 @@ void App::ChooseVideoAlbumCover(){
     InvalidateRect(hwnd_,nullptr,FALSE);
 }
 void App::ChooseVideoOutput(){if(auto path=PickFolder(L"Video-Ausgabeordner auswählen")){const fs::path selected=path->lexically_normal();videoOutputRoot_=selected.wstring();if(!videoAudioPath_.empty())videoOutputPath_=selected/(videoAudioPath_.stem().wstring()+L".mp4");videoExportMessage_=L"Video-Ziel festgelegt: "+videoOutputPath_.wstring();SaveSettings();InvalidateRect(hwnd_,nullptr,FALSE);}}
-void App::StartVideoExport(){if(!videoExporter_||videoExporter_->Running())return;if(videoAudioPath_.empty()||videoLyricsPath_.empty()){MessageBoxW(hwnd_,L"Bitte den Videoexport aus einem geöffneten Song im Lyrics Editor starten.",L"Video Export",MB_OK|MB_ICONINFORMATION);return;}if(videoImages_.empty()){MessageBoxW(hwnd_,L"Bitte zuerst mindestens ein Bild auswählen.",L"Video Export",MB_OK|MB_ICONINFORMATION);return;}if(videoOutputRoot_.empty()){MessageBoxW(hwnd_,L"Bitte zuerst einen Video-Ausgabeordner auswählen.",L"Video Export",MB_OK|MB_ICONINFORMATION);return;}videoOutputPath_=fs::path(videoOutputRoot_).lexically_normal()/(videoAudioPath_.stem().wstring()+L".mp4");if(videoVisualTimeline_.Empty())videoVisualTimeline_=BuildEvenVisualTimeline(videoImages_,videoDuration_);StopVideoPreview();VideoExportJob job;job.audioPath=videoAudioPath_;job.lyricsJsonPath=videoLyricsPath_;job.coverPath=videoCoverPath_;job.visualTimeline=videoVisualTimeline_;job.outputPath=videoOutputPath_;job.preset=videoPreset_;std::wstring error;if(!videoExporter_->Start(std::move(job),error)){MessageBoxW(hwnd_,error.c_str(),L"Video Export",MB_OK|MB_ICONERROR);return;}videoExportState_=ExportState::Preparing;videoExportProgress_=0;videoExportMessage_=L"Export nach: "+videoOutputPath_.wstring();InvalidateRect(hwnd_,nullptr,FALSE);}
+void App::ChooseVideoTextColor(){
+    static COLORREF customColors[16]{};
+    const auto channel=[](float value){return static_cast<BYTE>(std::clamp(std::lround(value*255.0f),0L,255L));};
+    CHOOSECOLORW picker{};picker.lStructSize=sizeof(picker);picker.hwndOwner=hwnd_;picker.rgbResult=RGB(channel(videoPreset_.lyricsColor.red),channel(videoPreset_.lyricsColor.green),channel(videoPreset_.lyricsColor.blue));picker.lpCustColors=customColors;picker.Flags=CC_FULLOPEN|CC_RGBINIT;
+    if(!ChooseColorW(&picker))return;
+    videoPreset_.lyricsColor.red=static_cast<float>(GetRValue(picker.rgbResult))/255.0f;
+    videoPreset_.lyricsColor.green=static_cast<float>(GetGValue(picker.rgbResult))/255.0f;
+    videoPreset_.lyricsColor.blue=static_cast<float>(GetBValue(picker.rgbResult))/255.0f;
+    videoPreviewDirty_=true;videoExportMessage_=L"Textfarbe geändert: "+VideoColorHex(videoPreset_.lyricsColor);SaveSettings();InvalidateRect(hwnd_,nullptr,FALSE);
+}
+void App::StartVideoExport(){if(!videoExporter_||videoExporter_->Running())return;if(videoAudioPath_.empty()||videoLyricsPath_.empty()){MessageBoxW(hwnd_,L"Bitte den Videoexport aus einem geöffneten Song im Lyrics Editor starten.",L"Video Export",MB_OK|MB_ICONINFORMATION);return;}if(videoImages_.empty()){MessageBoxW(hwnd_,L"Bitte zuerst mindestens ein Bild auswählen.",L"Video Export",MB_OK|MB_ICONINFORMATION);return;}if(videoOutputRoot_.empty()){MessageBoxW(hwnd_,L"Bitte zuerst einen Video-Ausgabeordner auswählen.",L"Video Export",MB_OK|MB_ICONINFORMATION);return;}videoOutputPath_=fs::path(videoOutputRoot_).lexically_normal()/(videoAudioPath_.stem().wstring()+L".mp4");if(videoVisualTimeline_.Empty())videoVisualTimeline_=BuildEvenVisualTimeline(videoImages_,videoDuration_);StopVideoPreview();auto job=CinemaJob();job.audioPath=videoAudioPath_;job.lyricsJsonPath=videoLyricsPath_;job.coverPath=videoCoverPath_;job.visualTimeline=videoVisualTimeline_;job.outputPath=videoOutputPath_;job.preset=videoPreset_;std::wstring error;if(!videoExporter_->Start(std::move(job),error)){MessageBoxW(hwnd_,error.c_str(),L"Video Export",MB_OK|MB_ICONERROR);return;}videoExportState_=ExportState::Preparing;videoExportProgress_=0;videoExportMessage_=L"Export nach: "+videoOutputPath_.wstring();InvalidateRect(hwnd_,nullptr,FALSE);}
 void App::CancelVideoExport(){if(videoExporter_&&videoExporter_->Running()){videoExportMessage_=L"Abbruch wird ausgeführt …";videoExporter_->Cancel();InvalidateRect(hwnd_,nullptr,FALSE);}}
 void App::OnExport(ExportProgress*raw){std::unique_ptr<ExportProgress>event(raw);videoExportState_=event->state;videoExportProgress_=event->progress;videoExportMessage_=event->message;if(event->state==ExportState::Done)AddLog(L"Video fertig: "+event->outputPath.wstring());else if(event->state==ExportState::Error){AddLog(L"Videoexport fehlgeschlagen: "+event->message);MessageBoxW(hwnd_,event->message.c_str(),L"Video Export",MB_OK|MB_ICONERROR);}InvalidateRect(hwnd_,nullptr,FALSE);}
 void App::AnalyzeVideoImages(){
@@ -421,8 +753,23 @@ void App::TrainTatarusStyle(double seconds, bool toggleTransition){
     InvalidateRect(hwnd_,nullptr,FALSE);
 }
 
-void App::StartVideoPreview(){if(videoAudioPath_.empty()||videoDuration_<=0)return;if(videoPreviewSeconds_>=videoDuration_)videoPreviewSeconds_=0;std::wstring error;if(audio_.Path()!=videoAudioPath_&&!audio_.Load(videoAudioPath_,error)){MessageBoxW(hwnd_,error.c_str(),L"Video-Vorschau",MB_OK|MB_ICONERROR);return;}if(!audio_.Play(videoPreviewSeconds_,videoDuration_,error)){MessageBoxW(hwnd_,error.c_str(),L"Video-Vorschau",MB_OK|MB_ICONERROR);return;}videoPreviewStartSeconds_=videoPreviewSeconds_;videoPreviewStarted_=std::chrono::steady_clock::now();videoPreviewPlaying_=true;InvalidateRect(hwnd_,nullptr,FALSE);}
-void App::StopVideoPreview(){videoPreviewPlaying_=false;audio_.Stop();InvalidateRect(hwnd_,nullptr,FALSE);}
+void App::StartVideoPreview(){
+    if(!movie_.path.empty()){
+        StopVideoPreview();
+        if(movieFrame_>=movie_.Frames()) movieFrame_=0;
+        moviePreview_.Start(CinemaJob(),nullptr,movieFrame_,true);
+        videoPreviewPlaying_=true;
+        return;
+    }
+    if(songCinema_.Active() && doc_ && !videoImages_.empty()){
+        StopVideoPreview();
+        if(videoPreviewSeconds_>=videoDuration_)videoPreviewSeconds_=0;
+        videoPreviewPlaying_=true;videoPreviewDirty_=false;
+        moviePreview_.Start(CinemaJob(),doc_.get(),int(videoPreviewSeconds_*30),true);
+        return;
+    }
+    if(videoAudioPath_.empty()||videoDuration_<=0)return;if(videoPreviewSeconds_>=videoDuration_)videoPreviewSeconds_=0;std::wstring error;if(audio_.Path()!=videoAudioPath_&&!audio_.Load(videoAudioPath_,error)){MessageBoxW(hwnd_,error.c_str(),L"Video-Vorschau",MB_OK|MB_ICONERROR);return;}if(!audio_.Play(videoPreviewSeconds_,videoDuration_,error)){MessageBoxW(hwnd_,error.c_str(),L"Video-Vorschau",MB_OK|MB_ICONERROR);return;}videoPreviewStartSeconds_=videoPreviewSeconds_;videoPreviewStarted_=std::chrono::steady_clock::now();videoPreviewPlaying_=true;InvalidateRect(hwnd_,nullptr,FALSE);}
+void App::StopVideoPreview(){moviePreview_.Stop();videoPreviewPlaying_=false;audio_.Stop();InvalidateRect(hwnd_,nullptr,FALSE);}
 void App::TrainTatarusImage(double seconds){
     if(videoVisualTimeline_.clips.empty()||videoDuration_<=0.0||videoAudioAnalysis_.Empty())return;
     std::size_t index=videoVisualTimeline_.clips.size()-1;
@@ -452,18 +799,44 @@ void App::UpdateEditPlacement(){if(!edit_)return;if(page_!=Page::Editor||!doc_||
 void App::OnClick(float x,float y){
     if(navTrans_.Contains(x,y)){StopVideoPreview();page_=Page::Transcribe;ShowWindow(edit_,SW_HIDE);}
     else if(navEdit_.Contains(x,y)){StopVideoPreview();page_=Page::Editor;RefreshLyrics(true);UpdateEditPlacement();}
-    else if(navVideo_.Contains(x,y)){if(videoAudioPath_.empty()&&doc_)OpenVideoExportForCurrentSong();else{page_=Page::VideoExport;ShowWindow(edit_,SW_HIDE);videoPreviewDirty_=true;}}
+    else if(navVideo_.Contains(x,y)){if(movie_.path.empty()&&videoAudioPath_.empty()&&doc_)OpenVideoExportForCurrentSong();else{page_=Page::VideoExport;ShowWindow(edit_,SW_HIDE);videoPreviewDirty_=true;}}
     else if(navSettings_.Contains(x,y)){StopVideoPreview();page_=Page::Settings;ShowWindow(edit_,SW_HIDE);}
     else if(page_==Page::Transcribe){if(btnFile_.Contains(x,y))AddFile();else if(btnFolder_.Contains(x,y))AddFolder();else if(btnOutput_.Contains(x,y))ChooseOutput();else if(btnStart_.Contains(x,y))StartQueue();else if(btnStop_.Contains(x,y))StopQueue();else if(btnClear_.Contains(x,y)&&activeJob_<0)jobs_.clear();else if(modelChip_.Contains(x,y)){if(model_==L"large-v3")model_=L"turbo";else if(model_==L"turbo")model_=L"medium";else if(model_==L"medium")model_=L"small";else model_=L"large-v3";}else if(deviceChip_.Contains(x,y)){device_=device_==L"cpu"?L"cuda":L"cpu";compute_=device_==L"cpu"?L"int8":L"float16";}else if(computeChip_.Contains(x,y)){if(device_==L"cpu")compute_=compute_==L"int8"?L"float32":L"int8";else compute_=compute_==L"float16"?L"int8_float16":L"float16";}else if(languageChip_.Contains(x,y)){language_=language_==L"auto"?L"de":language_==L"de"?L"en":L"auto";}else if(watchChip_.Contains(x,y)){watchEnabled_=!watchEnabled_;}else if(overwriteChip_.Contains(x,y)){overwrite_=!overwrite_;}}
     else if(page_==Page::Editor){RECT rc;GetClientRect(hwnd_,&rc);float W=rc.right/dpiScale_,H=rc.bottom/dpiScale_;float sx=204,listW=250,segW=std::max(400.f,(W-sx-listW-390));FRect songs{sx,162,sx+listW,H-78};FRect segs{sx+listW+12,162,sx+listW+12+segW,H-78};if(editorVideo_.Contains(x,y))OpenVideoExportForCurrentSong();else if(editorRefresh_.Contains(x,y))RefreshLyrics(true);else if(editorSave_.Contains(x,y))SaveDocument();else if(editorApply_.Contains(x,y)){CommitEdit();}else if(editorApplyNext_.Contains(x,y)){CommitEdit();if(doc_&&segmentIndex_+1<int(doc_->Segments().size()))SelectSegment(segmentIndex_+1);}else if(editorPlay_.Contains(x,y))PlaySelected(false);else if(editorBefore_.Contains(x,y))PlaySelected(true);else if(editorStop_.Contains(x,y))StopAudio();else if(editorNext_.Contains(x,y))NextSuspicious();else if(editorSuspicious_.Contains(x,y)){onlySuspicious_=!onlySuspicious_;segmentScroll_=0;}else if(timelineRect_.Contains(x,y)&&doc_&&doc_->Duration()>0){cursorSeconds_=doc_->Duration()*std::clamp((x-timelineRect_.l)/(timelineRect_.r-timelineRect_.l),0.f,1.f);PlayCursor();}else if(songs.Contains(x,y)){int visible=std::max(1,int((songs.b-songs.t-48)/38));int start=std::clamp(songScroll_,0,std::max(0,int(lyricFiles_.size())-visible));int row=int((y-(songs.t+38))/38);if(row>=0&&row<visible&&start+row<int(lyricFiles_.size()))SelectSong(start+row);}else if(segs.Contains(x,y)&&doc_){std::vector<int>indices;for(int i=0;i<int(doc_->Segments().size());++i)if(!onlySuspicious_||doc_->Segments()[i].Suspicious())indices.push_back(i);int visible=std::max(1,int((segs.b-segs.t-48)/42));int start=std::clamp(segmentScroll_,0,std::max(0,int(indices.size())-visible));int row=int((y-(segs.t+38))/42);if(row>=0&&row<visible&&start+row<int(indices.size()))SelectSegment(indices[start+row]);}}
-    else if(page_==Page::VideoExport){if(videoChooseCover_.Contains(x,y))ChooseVideoCover();else if(videoChooseAlbumCover_.Contains(x,y))ChooseVideoAlbumCover();else if(videoUseAllImagesChip_.Contains(x,y)){videoUseAllImages_=!videoUseAllImages_;videoExportMessage_=videoUseAllImages_?L"Diversity-Lock: Alle geladenen Bilder werden vor Wiederverwendung mindestens einmal genutzt.":L"Diversity-Lock aus: TATARUS darf Bilder frei nach Score wählen.";SaveSettings();}else if(videoSmartCuts_.Contains(x,y))ApplySmartVisualTimeline();else if(videoTatarusCuts_.Contains(x,y))ApplyTatarusVisualTimeline();else if(videoTatarusProduce_.Contains(x,y))ApplyTatarusProduction();else if(videoChooseOutput_.Contains(x,y))ChooseVideoOutput();else if(videoExport_.Contains(x,y))StartVideoExport();else if(videoCancel_.Contains(x,y))CancelVideoExport();else if(videoPreviewPlay_.Contains(x,y))StartVideoPreview();else if(videoPreviewStop_.Contains(x,y))StopVideoPreview();else if(videoTimeline_.Contains(x,y)&&videoDuration_>0){StopVideoPreview();const double clicked=videoDuration_*std::clamp((x-videoTimeline_.l)/(videoTimeline_.r-videoTimeline_.l),0.f,1.f);if(GetKeyState(VK_SHIFT)&0x8000)TrainTatarusBoundary(clicked);else if(GetKeyState(VK_CONTROL)&0x8000)TrainTatarusStyle(clicked,true);else if(GetKeyState(VK_MENU)&0x8000)TrainTatarusStyle(clicked,false);else{videoPreviewSeconds_=clicked;videoPreviewDirty_=true;}}}
+    else if(page_==Page::VideoExport && projectButton_.Contains(x,y)) ProjectMenu();
+    else if(page_==Page::VideoExport && cinemaButton_.Contains(x,y)) EditCinema();
+    else if(page_==Page::VideoExport && movieLoad_.Contains(x,y)) LoadMovie();
+    else if(page_==Page::VideoExport && !movie_.path.empty()){
+        if(videoExport_.Contains(x,y)) ExportMovie();
+        else if(videoCancel_.Contains(x,y)) CancelVideoExport();
+        else if(videoTimeline_.Contains(x,y)){
+            movieFrame_=movie_.Frame(movie_.Duration()*(x-videoTimeline_.l)/(videoTimeline_.r-videoTimeline_.l));
+            RefreshMovie();
+        }else for(int i=0;i<22;++i) if(movieButtons_[i].Contains(x,y)){MovieAction(i);break;}
+    }
+    else if(page_==Page::VideoExport){if(videoChooseCover_.Contains(x,y))ChooseVideoCover();else if(videoChooseAlbumCover_.Contains(x,y))ChooseVideoAlbumCover();else if(videoUseAllImagesChip_.Contains(x,y)){videoUseAllImages_=!videoUseAllImages_;videoExportMessage_=videoUseAllImages_?L"Diversity-Lock: Alle geladenen Bilder werden vor Wiederverwendung mindestens einmal genutzt.":L"Diversity-Lock aus: TATARUS darf Bilder frei nach Score wählen.";SaveSettings();}else if(videoSmartCuts_.Contains(x,y))ApplySmartVisualTimeline();else if(videoTatarusCuts_.Contains(x,y))ApplyTatarusVisualTimeline();else if(videoTatarusProduce_.Contains(x,y))ApplyTatarusProduction();else if(videoChooseOutput_.Contains(x,y))ChooseVideoOutput();else if(videoTextSmaller_.Contains(x,y)){videoPreset_.lyricsScale=std::clamp(videoPreset_.lyricsScale-0.05f,0.60f,1.70f);videoPreviewDirty_=true;SaveSettings();}else if(videoTextSize_.Contains(x,y)){videoPreset_.lyricsScale=1.0f;videoPreviewDirty_=true;SaveSettings();}else if(videoTextLarger_.Contains(x,y)){videoPreset_.lyricsScale=std::clamp(videoPreset_.lyricsScale+0.05f,0.60f,1.70f);videoPreviewDirty_=true;SaveSettings();}else if(videoTextColor_.Contains(x,y))ChooseVideoTextColor();else if(videoTextHigher_.Contains(x,y)){videoPreset_.lyricsPosition=std::clamp(videoPreset_.lyricsPosition-0.05f,0.18f,0.86f);videoPreviewDirty_=true;SaveSettings();}else if(videoTextPosition_.Contains(x,y)){videoPreset_.lyricsPosition=0.50f;videoPreviewDirty_=true;SaveSettings();}else if(videoTextLower_.Contains(x,y)){videoPreset_.lyricsPosition=std::clamp(videoPreset_.lyricsPosition+0.05f,0.18f,0.86f);videoPreviewDirty_=true;SaveSettings();}else if(videoExport_.Contains(x,y))StartVideoExport();else if(videoCancel_.Contains(x,y))CancelVideoExport();else if(videoPreviewPlay_.Contains(x,y))StartVideoPreview();else if(videoPreviewStop_.Contains(x,y))StopVideoPreview();else if(videoTimeline_.Contains(x,y)&&videoDuration_>0){StopVideoPreview();const double clicked=videoDuration_*std::clamp((x-videoTimeline_.l)/(videoTimeline_.r-videoTimeline_.l),0.f,1.f);if(GetKeyState(VK_SHIFT)&0x8000)TrainTatarusBoundary(clicked);else if(GetKeyState(VK_CONTROL)&0x8000)TrainTatarusStyle(clicked,true);else if(GetKeyState(VK_MENU)&0x8000)TrainTatarusStyle(clicked,false);else{videoPreviewSeconds_=clicked;videoPreviewDirty_=true;}}}
     InvalidateRect(hwnd_,nullptr,FALSE);
 }
 void App::OnWheel(short d,float x,float y){int step=d>0?-3:3;if(page_==Page::Transcribe)queueScroll_=std::max(0,queueScroll_+step);else if(page_==Page::Editor){RECT rc;GetClientRect(hwnd_,&rc);float W=rc.right/dpiScale_,H=rc.bottom/dpiScale_;float sx=204,listW=250,segW=std::max(400.f,(W-sx-listW-390));if(FRect{sx,162,sx+listW,H-78}.Contains(x,y))songScroll_=std::max(0,songScroll_+step);else if(FRect{sx+listW+12,162,sx+listW+12+segW,H-78}.Contains(x,y))segmentScroll_=std::max(0,segmentScroll_+step);}InvalidateRect(hwnd_,nullptr,FALSE);}
-void App::OnKey(WPARAM key){if(page_==Page::Editor){if(GetFocus()==edit_&&(GetKeyState(VK_CONTROL)&0x8000)&&key==VK_RETURN){CommitEdit();if(doc_&&segmentIndex_+1<int(doc_->Segments().size()))SelectSegment(segmentIndex_+1);return;}if(key==VK_F5)RefreshLyrics(true);if(key==VK_SPACE&&GetFocus()!=edit_)PlaySelected(false);}else if(page_==Page::VideoExport&&key==VK_SPACE){if(videoPreviewPlaying_)StopVideoPreview();else StartVideoPreview();}}
+void App::OnKey(WPARAM key){
+    if(page_==Page::VideoExport&&(GetKeyState(VK_CONTROL)&0x8000)){
+        if(key=='S'){SaveProject(hwnd_,(GetKeyState(VK_SHIFT)&0x8000)!=0);return;}
+        if(key=='O'){OpenProject();return;}
+    }
+    if(page_==Page::VideoExport && !movie_.path.empty()){
+        if(key==VK_SPACE) MovieAction(0);
+        if(key==VK_LEFT) MovieAction(2);
+        if(key==VK_RIGHT) MovieAction(3);
+        if(key=='I') MovieAction(4);
+        if(key=='O') MovieAction(5);
+        if(key=='Z' && (GetKeyState(VK_CONTROL)&0x8000)) MovieAction(8);
+        InvalidateRect(hwnd_,nullptr,FALSE);
+        return;
+    }
+    if(page_==Page::Editor){if(GetFocus()==edit_&&(GetKeyState(VK_CONTROL)&0x8000)&&key==VK_RETURN){CommitEdit();if(doc_&&segmentIndex_+1<int(doc_->Segments().size()))SelectSegment(segmentIndex_+1);return;}if(key==VK_F5)RefreshLyrics(true);if(key==VK_SPACE&&GetFocus()!=edit_)PlaySelected(false);}else if(page_==Page::VideoExport&&key==VK_SPACE){if(videoPreviewPlaying_)StopVideoPreview();else StartVideoPreview();}}
 
-void App::LoadSettings(){outputRoot_=(fs::path(ExeDirectory())/L"lyrics").wstring();const auto p=fs::path(ExeDirectory())/L"klanggeist_studio.json";if(fs::exists(p)){try{auto j=json::Parse(ReadUtf8File(p));if(auto*v=j.Find("output_root"))outputRoot_=Utf8ToWide(v->AsString());if(auto*v=j.Find("model"))model_=Utf8ToWide(v->AsString());if(auto*v=j.Find("device"))device_=Utf8ToWide(v->AsString());if(auto*v=j.Find("compute"))compute_=Utf8ToWide(v->AsString());if(auto*v=j.Find("language"))language_=Utf8ToWide(v->AsString());if(auto*v=j.Find("watch"))watchEnabled_=v->AsBool(true);if(auto*v=j.Find("overwrite"))overwrite_=v->AsBool(false);if(auto*v=j.Find("watched_root");v&&v->IsString()&&!v->AsString().empty())watchedRoot_=fs::path(Utf8ToWide(v->AsString()));if(auto*v=j.Find("cover_root");v&&v->IsString())coverRoot_=Utf8ToWide(v->AsString());if(auto*v=j.Find("video_output_root");v&&v->IsString())videoOutputRoot_=Utf8ToWide(v->AsString());if(auto*v=j.Find("video_use_all_images"))videoUseAllImages_=v->AsBool(true);}catch(...){}}if(videoOutputRoot_.empty())videoOutputRoot_=(fs::path(outputRoot_).parent_path()/L"videos").wstring();RefreshLyrics();}
-void App::SaveSettings(){json::Value::Object o;o["output_root"]=WideToUtf8(outputRoot_);o["model"]=WideToUtf8(model_);o["device"]=WideToUtf8(device_);o["compute"]=WideToUtf8(compute_);o["language"]=WideToUtf8(language_);o["watch"]=watchEnabled_;o["overwrite"]=overwrite_;o["watched_root"]=watchedRoot_?WideToUtf8(watchedRoot_->wstring()):std::string{};o["cover_root"]=WideToUtf8(coverRoot_);o["video_output_root"]=WideToUtf8(videoOutputRoot_);o["video_use_all_images"]=videoUseAllImages_;o["video_preset"]="Klanggeist Lyrics Video";o["video_container"]="mp4";try{AtomicWriteUtf8(fs::path(ExeDirectory())/L"klanggeist_studio.json",json::Dump(json::Value(std::move(o)),2)+"\n");}catch(...){} }
+void App::LoadSettings(){outputRoot_=(fs::path(ExeDirectory())/L"lyrics").wstring();const auto p=fs::path(ExeDirectory())/L"klanggeist_studio.json";if(fs::exists(p)){try{auto j=json::Parse(ReadUtf8File(p));if(auto*v=j.Find("output_root"))outputRoot_=Utf8ToWide(v->AsString());if(auto*v=j.Find("model"))model_=Utf8ToWide(v->AsString());if(auto*v=j.Find("device"))device_=Utf8ToWide(v->AsString());if(auto*v=j.Find("compute"))compute_=Utf8ToWide(v->AsString());if(auto*v=j.Find("language"))language_=Utf8ToWide(v->AsString());if(auto*v=j.Find("watch"))watchEnabled_=v->AsBool(true);if(auto*v=j.Find("overwrite"))overwrite_=v->AsBool(false);if(auto*v=j.Find("watched_root");v&&v->IsString()&&!v->AsString().empty())watchedRoot_=fs::path(Utf8ToWide(v->AsString()));if(auto*v=j.Find("cover_root");v&&v->IsString())coverRoot_=Utf8ToWide(v->AsString());if(auto*v=j.Find("video_output_root");v&&v->IsString())videoOutputRoot_=Utf8ToWide(v->AsString());if(auto*v=j.Find("video_use_all_images"))videoUseAllImages_=v->AsBool(true);if(auto*v=j.Find("video_lyrics_scale"))videoPreset_.lyricsScale=std::clamp(static_cast<float>(v->AsNumber(1.0)),0.60f,1.70f);if(auto*v=j.Find("video_lyrics_position"))videoPreset_.lyricsPosition=std::clamp(static_cast<float>(v->AsNumber(0.50)),0.18f,0.86f);if(auto*v=j.Find("video_lyrics_color_r"))videoPreset_.lyricsColor.red=std::clamp(static_cast<float>(v->AsNumber(0.24)),0.0f,1.0f);if(auto*v=j.Find("video_lyrics_color_g"))videoPreset_.lyricsColor.green=std::clamp(static_cast<float>(v->AsNumber(0.88)),0.0f,1.0f);if(auto*v=j.Find("video_lyrics_color_b"))videoPreset_.lyricsColor.blue=std::clamp(static_cast<float>(v->AsNumber(1.0)),0.0f,1.0f);}catch(...){}}if(videoOutputRoot_.empty())videoOutputRoot_=(fs::path(outputRoot_).parent_path()/L"videos").wstring();RefreshLyrics();}
+void App::SaveSettings(){json::Value::Object o;o["output_root"]=WideToUtf8(outputRoot_);o["model"]=WideToUtf8(model_);o["device"]=WideToUtf8(device_);o["compute"]=WideToUtf8(compute_);o["language"]=WideToUtf8(language_);o["watch"]=watchEnabled_;o["overwrite"]=overwrite_;o["watched_root"]=watchedRoot_?WideToUtf8(watchedRoot_->wstring()):std::string{};o["cover_root"]=WideToUtf8(coverRoot_);o["video_output_root"]=WideToUtf8(videoOutputRoot_);o["video_use_all_images"]=videoUseAllImages_;o["video_lyrics_scale"]=static_cast<double>(videoPreset_.lyricsScale);o["video_lyrics_position"]=static_cast<double>(videoPreset_.lyricsPosition);o["video_lyrics_color_r"]=static_cast<double>(videoPreset_.lyricsColor.red);o["video_lyrics_color_g"]=static_cast<double>(videoPreset_.lyricsColor.green);o["video_lyrics_color_b"]=static_cast<double>(videoPreset_.lyricsColor.blue);o["video_preset"]="Klanggeist Lyrics Video";o["video_container"]="mp4";try{AtomicWriteUtf8(fs::path(ExeDirectory())/L"klanggeist_studio.json",json::Dump(json::Value(std::move(o)),2)+"\n");}catch(...){} }
 
 } // namespace
 

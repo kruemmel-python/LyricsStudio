@@ -1,4 +1,6 @@
 #include "ffmpeg_video_exporter.hpp"
+#include "cinema_render.hpp"
+#include "lyrics_pagination.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -32,6 +34,20 @@ std::wstring QuoteArgument(std::wstring_view value) {
     result.append(backslashes * 2, L'\\');
     result += L'\"';
     return result;
+}
+
+std::wstring Win32ErrorMessage(DWORD code) {
+    wchar_t* raw = nullptr;
+    const DWORD length = FormatMessageW(FORMAT_MESSAGE_ALLOCATE_BUFFER |
+                                            FORMAT_MESSAGE_FROM_SYSTEM |
+                                            FORMAT_MESSAGE_IGNORE_INSERTS,
+                                        nullptr, code, 0,
+                                        reinterpret_cast<wchar_t*>(&raw), 0, nullptr);
+    std::wstring message = length > 0 && raw ? std::wstring(raw, length) : L"unbekannter Windows-Fehler";
+    if (raw) LocalFree(raw);
+    while (!message.empty() && (message.back() == L'\r' || message.back() == L'\n' ||
+                                message.back() == L' ')) message.pop_back();
+    return message + L" (" + std::to_wstring(code) + L")";
 }
 
 std::wstring Number(double value, int precision = 6) {
@@ -77,7 +93,16 @@ std::string EscapeAss(std::wstring_view text) {
 float LyricsScaleAt(const VisualTimeline& timeline, double seconds, const VideoExportPreset& preset) {
     float scale = preset.lyricsScale;
     if (const auto* clip = timeline.ClipAt(seconds)) scale *= clip->style.lyricsScale;
-    return std::clamp(scale, 0.70f, 1.45f);
+    return std::clamp(scale, 0.60f, 1.70f);
+}
+
+std::string AssBgr(const VideoTextColor& color) {
+    const auto channel = [](float value) {
+        return static_cast<unsigned>(std::lround(std::clamp(value, 0.0f, 1.0f) * 255.0f));
+    };
+    char value[16]{};
+    sprintf_s(value, "%02X%02X%02X", channel(color.blue), channel(color.green), channel(color.red));
+    return value;
 }
 
 bool WriteAss(const fs::path& path, const LyricsDocument& document, const VideoExportJob& job,
@@ -98,6 +123,7 @@ bool WriteAss(const fs::path& path, const LyricsDocument& document, const VideoE
             "Style: Neighbor,Segoe UI,42,&H88FFFFFF,&H88FFFFFF,&HAA000000,&H80000000,0,0,0,0,100,100,0,0,1,1.5,1,5,190,190,40,1\n\n"
             "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
 
+        const std::string textColor = AssBgr(preset.lyricsColor);
         auto add = [&](double start, double end, std::string_view style, int y,
                        std::wstring_view text, bool fade, float scale) {
             const int baseFont = style == "Current" ? 64 : 42;
@@ -105,24 +131,41 @@ bool WriteAss(const fs::path& path, const LyricsDocument& document, const VideoE
             content += "Dialogue: 0," + AssTime(start) + "," + AssTime(end) + ",";
             content += style;
             content += ",,0,0,0,,{\\an5\\pos(" + std::to_string(preset.size.width / 2U) + "," +
-                       std::to_string(y) + ")\\fs" + std::to_string(fontSize);
+                       std::to_string(y) + ")\\fs" + std::to_string(fontSize) +
+                       "\\1c&H" + textColor + "&";
             if (fade) content += "\\fad(" + std::to_string(fadeMs) + "," + std::to_string(fadeMs) + ")";
             content += "}" + EscapeAss(text) + "\n";
         };
 
+        std::vector<std::vector<std::wstring>> pages;
+        pages.reserve(segments.size());
+        for (const auto& segment : segments) pages.push_back(SplitLyricPages(segment.text));
+
         const double yScale = static_cast<double>(preset.size.height) / 1080.0;
-        const int previousY = static_cast<int>(std::lround(410.0 * yScale));
-        const int currentY = static_cast<int>(std::lround(540.0 * yScale));
-        const int nextY = static_cast<int>(std::lround(670.0 * yScale));
+        const int currentY = static_cast<int>(std::lround(
+            static_cast<double>(preset.size.height) * std::clamp(preset.lyricsPosition, 0.18f, 0.86f)));
 
         for (std::size_t i = 0; i < segments.size(); ++i) {
             const auto& current = segments[i];
-            const float scale = LyricsScaleAt(job.visualTimeline, (current.start + current.end) * 0.5, preset);
-            if (preset.showPreviousLine && i > 0)
-                add(current.start, current.end, "Neighbor", previousY, segments[i - 1].text, false, scale);
-            add(current.start, current.end, "Current", currentY, current.text, true, scale);
-            if (preset.showNextLine && i + 1 < segments.size())
-                add(current.start, current.end, "Neighbor", nextY, segments[i + 1].text, false, scale);
+            for (std::size_t page = 0; page < pages[i].size(); ++page) {
+                const double pageStart = LyricPageBoundary(pages[i], page, current.start, current.end);
+                const double pageEnd = LyricPageBoundary(pages[i], page + 1, current.start, current.end);
+                const float scale = LyricsScaleAt(job.visualTimeline, (pageStart + pageEnd) * 0.5, preset);
+                const int distance = static_cast<int>(std::lround(130.0 * yScale * scale));
+
+                const std::wstring* previous = nullptr;
+                if (page > 0) previous = &pages[i][page - 1];
+                else if (i > 0) previous = &pages[i - 1].back();
+                const std::wstring* next = nullptr;
+                if (page + 1 < pages[i].size()) next = &pages[i][page + 1];
+                else if (i + 1 < segments.size()) next = &pages[i + 1].front();
+
+                if (preset.showPreviousLine && previous)
+                    add(pageStart, pageEnd, "Neighbor", currentY - distance, *previous, false, scale);
+                add(pageStart, pageEnd, "Current", currentY, pages[i][page], true, scale);
+                if (preset.showNextLine && next)
+                    add(pageStart, pageEnd, "Neighbor", currentY + distance, *next, false, scale);
+            }
         }
         AtomicWriteUtf8(path, content);
         return true;
@@ -176,12 +219,25 @@ std::wstring BuildSingleImageFilter(const fs::path& assPath, const VideoExportJo
     return filter.str();
 }
 
-std::wstring BuildMultiImageFilter(const fs::path& assPath, const VideoExportJob& job, bool reuseUnchanged) {
+std::wstring BuildMultiImageFilter(const fs::path& assPath, const VideoExportJob& job,
+                                   const std::vector<std::size_t>& clipInputIndexes,
+                                   std::size_t inputCount, bool reuseUnchanged, bool beforeTitles=false) {
     const auto& timeline = job.visualTimeline;
     const auto width = job.preset.size.width;
     const auto height = job.preset.size.height;
     const auto fps = job.preset.fps;
     std::wostringstream filter;
+
+    std::vector<std::size_t> referenceCounts(inputCount, 0);
+    for (const std::size_t input : clipInputIndexes) ++referenceCounts[input];
+    for (std::size_t input = 0; input < inputCount; ++input) {
+        if (referenceCounts[input] <= 1) continue;
+        filter << L"[" << input << L":v]split=" << referenceCounts[input];
+        for (std::size_t occurrence = 0; occurrence < referenceCounts[input]; ++occurrence)
+            filter << L"[kgimg" << input << L"_" << occurrence << L"]";
+        filter << L";";
+    }
+    std::vector<std::size_t> nextOccurrence(inputCount, 0);
 
     for (std::size_t i = 0; i < timeline.clips.size(); ++i) {
         const auto& clip = timeline.clips[i];
@@ -196,7 +252,13 @@ std::wstring BuildMultiImageFilter(const fs::path& assPath, const VideoExportJob
         const double driftX = static_cast<double>(job.preset.driftPixelsX) * driftGain;
         const double driftY = static_cast<double>(job.preset.driftPixelsY) * driftGain;
 
-        filter << L"[" << i << L":v]scale=" << scaledWidth << L":" << scaledHeight
+        const std::size_t input = clipInputIndexes[i];
+        std::wstring source = std::to_wstring(input) + L":v";
+        if (referenceCounts[input] > 1)
+            source = L"kgimg" + std::to_wstring(input) + L"_" +
+                     std::to_wstring(nextOccurrence[input]++);
+
+        filter << L"[" << source << L"]scale=" << scaledWidth << L":" << scaledHeight
                << L":force_original_aspect_ratio=increase"
                << L",crop=" << scaledWidth << L":" << scaledHeight
                << L",loop=loop=-1:size=1:start=0"
@@ -230,6 +292,7 @@ std::wstring BuildMultiImageFilter(const fs::path& assPath, const VideoExportJob
         currentDuration += baseDuration;
     }
 
+    if(beforeTitles)return filter.str()+L"["+current+L"]";
     filter << L"[" << current << L"]subtitles='" << EscapeFilterPath(assPath) << L"'";
     if (reuseUnchanged)
         filter << L":reuse_unchanged=1";
@@ -239,13 +302,19 @@ std::wstring BuildMultiImageFilter(const fs::path& assPath, const VideoExportJob
     return filter.str();
 }
 
-bool RunProcess(const fs::path& executable, const std::vector<std::wstring>& arguments,
-                double duration, std::atomic_bool& cancelRequested,
-                FfmpegVideoExporter::ProgressCallback progress, std::wstring& error) {
+bool RunProcess(const fs::path& executable, const fs::path& workingDirectory,
+                const std::vector<std::wstring>& arguments,
+                 double duration, std::atomic_bool& cancelRequested,
+                 FfmpegVideoExporter::ProgressCallback progress, std::wstring& error) {
     std::wstring command;
     for (const auto& argument : arguments) {
         if (!command.empty()) command += L' ';
         command += QuoteArgument(argument);
+    }
+    if (command.size() >= 32'760) {
+        error = L"FFmpeg-Befehlszeile ist trotz Filterdatei zu lang (" +
+                std::to_wstring(command.size()) + L" Zeichen).";
+        return false;
     }
 
     SECURITY_ATTRIBUTES security{sizeof(security), nullptr, TRUE};
@@ -271,12 +340,13 @@ bool RunProcess(const fs::path& executable, const std::vector<std::wstring>& arg
     std::vector<wchar_t> mutableCommand(command.begin(), command.end());
     mutableCommand.push_back(L'\0');
     const BOOL created = CreateProcessW(executable.c_str(), mutableCommand.data(), nullptr, nullptr,
-        TRUE, CREATE_NO_WINDOW, nullptr, arguments.back().empty() ? nullptr : fs::path(arguments.back()).parent_path().c_str(),
+        TRUE, CREATE_NO_WINDOW, nullptr, workingDirectory.empty() ? nullptr : workingDirectory.c_str(),
         &startup, &process);
     CloseHandle(writePipe);
     if (!created) {
+        const DWORD code = GetLastError();
         CloseHandle(readPipe);
-        error = L"FFmpeg-Prozess konnte nicht gestartet werden.";
+        error = L"FFmpeg-Prozess konnte nicht gestartet werden: " + Win32ErrorMessage(code);
         return false;
     }
 
@@ -350,6 +420,42 @@ bool RunProcess(const fs::path& executable, const std::vector<std::wstring>& arg
 
 } // namespace
 
+std::wstring CinemaInput(VideoExportJob job,const LyricsDocument* doc,CinemaFiles& files,int start,bool preview){
+    std::wstring args=L"-loglevel error -filter_threads 4 -filter_complex_threads 4 ";
+    if(!job.movie.path.empty()){
+        auto filter=job.movie.Filter(false,start,preview);
+        if(preview)filter.erase(filter.rfind(L",pad=768:"));
+        args+=MovieInput(job.movie,start)+L" -map 0:V:0 -vf \""+filter+L",vflip\"";
+    }else{
+        if(!doc)throw std::runtime_error("Lyrics fehlen.");
+        if(preview){
+            job.preset.size={768,432};
+            job.preset.driftPixelsX*=.4f;job.preset.driftPixelsY*=.4f;
+        }
+        auto& clips=job.visualTimeline.clips;
+        if(clips.empty())clips.push_back({job.coverPath,0,doc->Duration()});
+        // Discard completed clips before seeking. Preserve one complete clip
+        // during a transition. The text layer uses absolute source time.
+        while(clips.size()>1 && clips[0].end<=start/30.)clips.erase(clips.begin());
+        const double shift=clips.front().start;
+        std::vector<fs::path> paths;
+        std::vector<size_t> indexes;
+        for(auto& clip:clips){
+            auto it=std::find(paths.begin(),paths.end(),clip.imagePath);
+            indexes.push_back(size_t(it-paths.begin()));
+            if(it==paths.end()){
+                paths.push_back(clip.imagePath);
+                args+=L" -framerate 30"+MediaInput(clip.imagePath);
+            }
+        }
+        auto graph=BuildMultiImageFilter({},job,indexes,paths.size(),false,true);
+        graph+=L"trim=start="+Number(start/30.-shift)+L",setpts=PTS-STARTPTS,setsar=1,vflip[outv]";
+        AtomicWriteUtf8(files.script,WideToUtf8(graph));
+        args+=L" -/filter_complex \""+files.script.wstring()+L"\" -map \"[outv]\"";
+    }
+    return args+L" -an -fps_mode passthrough -c:v bmp -pix_fmt bgra -f image2pipe pipe:1";
+}
+
 fs::path FfmpegVideoExporter::FindExecutable(const fs::path& appDirectory) {
     const fs::path bundled = appDirectory / L"tools" / L"ffmpeg.exe";
     if (fs::is_regular_file(bundled)) return bundled;
@@ -373,6 +479,20 @@ bool FfmpegVideoExporter::Export(const fs::path& executable, const VideoExportJo
         error = L"FFmpeg wurde nicht gefunden.";
         return false;
     }
+    if(job.cinema.Active())return CinemaExport(executable,job,document,cancelRequested,std::move(progress),error);
+    const auto& movie=job.movie;
+    if (!movie.path.empty() && movie.Frames()>0) {
+        std::vector<std::wstring> args{executable.wstring(),L"-hide_banner",L"-loglevel",L"error",
+            L"-nostdin",L"-n",L"-filter_threads",L"6",L"-ss",movie.Seek(0),L"-t",movie.InputLength(0),L"-i",movie.path.wstring(),
+            L"-map",L"0:V:0",L"-vf",movie.Filter(false,0,false),
+            L"-c:v",L"libx264",L"-preset",L"veryfast",L"-crf",L"18",L"-pix_fmt",L"yuv420p"};
+        if(movie.audio) args.insert(args.end(),{L"-map",L"0:a:0",L"-af",movie.Filter(true,0,false),
+            L"-c:a",L"aac",L"-b:a",std::to_wstring(job.preset.audioBitrate)});
+        args.insert(args.end(),{L"-t",Number(movie.Duration()),L"-movflags",L"+faststart",
+            L"-progress",L"pipe:1",job.outputPath.wstring()});
+        return RunProcess(executable,job.outputPath.parent_path(),args,movie.Duration(),
+                          cancelRequested,std::move(progress),error);
+    }
     if (document.Duration() <= 0.0) {
         error = L"Ungültige Songdauer für FFmpeg.";
         return false;
@@ -380,10 +500,14 @@ bool FfmpegVideoExporter::Export(const fs::path& executable, const VideoExportJo
 
     const fs::path assPath = job.outputPath.parent_path() /
         (job.outputPath.stem().wstring() + L".lyrics.tmp.ass");
+    const fs::path filterPath = job.outputPath.parent_path() /
+        (job.outputPath.stem().wstring() + L".filters.tmp.txt");
     if (!WriteAss(assPath, document, job, error)) return false;
-    auto cleanupAss = [&] {
+    auto cleanupTemporaryFiles = [&] {
         std::error_code ec;
         fs::remove(assPath, ec);
+        ec.clear();
+        fs::remove(filterPath, ec);
     };
 
     const bool multiImage = job.visualTimeline.Size() > 1;
@@ -392,7 +516,7 @@ bool FfmpegVideoExporter::Export(const fs::path& executable, const VideoExportJo
         ? job.visualTimeline.clips.front().imagePath
         : job.coverPath;
     if (!multiImage && (singleImage.empty() || !fs::is_regular_file(singleImage))) {
-        cleanupAss();
+        cleanupTemporaryFiles();
         error = L"Kein gültiges Bild für den schnellen FFmpeg-Export vorhanden.";
         return false;
     }
@@ -402,17 +526,47 @@ bool FfmpegVideoExporter::Export(const fs::path& executable, const VideoExportJo
     };
 
     if (multiImage) {
+        std::vector<fs::path> uniqueImages;
+        std::vector<std::size_t> clipInputIndexes;
+        clipInputIndexes.reserve(job.visualTimeline.clips.size());
         for (const auto& clip : job.visualTimeline.clips) {
+            if (clip.imagePath.empty() || !fs::is_regular_file(clip.imagePath)) {
+                cleanupTemporaryFiles();
+                error = L"Bild der FFmpeg-Timeline fehlt: " + clip.imagePath.wstring();
+                return false;
+            }
+            const auto found = std::find(uniqueImages.begin(), uniqueImages.end(), clip.imagePath);
+            if (found == uniqueImages.end()) {
+                clipInputIndexes.push_back(uniqueImages.size());
+                uniqueImages.push_back(clip.imagePath);
+            } else {
+                clipInputIndexes.push_back(static_cast<std::size_t>(
+                    std::distance(uniqueImages.begin(), found)));
+            }
+        }
+        for (const auto& image : uniqueImages) {
             arguments.emplace_back(L"-framerate");
             arguments.emplace_back(std::to_wstring(job.preset.fps));
             arguments.emplace_back(L"-i");
-            arguments.emplace_back(clip.imagePath.wstring());
+            arguments.emplace_back(image.wstring());
         }
         arguments.emplace_back(L"-i");
         arguments.emplace_back(job.audioPath.wstring());
-        const std::size_t audioIndex = job.visualTimeline.Size();
-        arguments.emplace_back(L"-filter_complex");
-        arguments.emplace_back(BuildMultiImageFilter(assPath, job, reuseUnchanged));
+        const std::size_t audioIndex = uniqueImages.size();
+        const std::wstring graph = BuildMultiImageFilter(
+            assPath, job, clipInputIndexes, uniqueImages.size(), reuseUnchanged);
+        try {
+            AtomicWriteUtf8(filterPath, WideToUtf8(graph));
+        } catch (const std::exception& exception) {
+            cleanupTemporaryFiles();
+            error = L"FFmpeg-Filterdatei konnte nicht geschrieben werden: " +
+                    Utf8ToWide(exception.what());
+            return false;
+        }
+        // FFmpeg 8 liest große Filtergraphen über die generische -/option-Dateisyntax.
+        // Dadurch bleibt die Windows-Befehlszeile auch bei hunderten TATARUS-Clips kurz.
+        arguments.emplace_back(L"-/filter_complex");
+        arguments.emplace_back(filterPath.wstring());
         arguments.emplace_back(L"-map");
         arguments.emplace_back(L"[outv]");
         arguments.emplace_back(L"-map");
@@ -456,9 +610,10 @@ bool FfmpegVideoExporter::Export(const fs::path& executable, const VideoExportJo
     arguments.emplace_back(L"0.25");
     arguments.emplace_back(job.outputPath.wstring());
 
-    const bool success = RunProcess(executable, arguments, document.Duration(), cancelRequested,
+    const bool success = RunProcess(executable, job.outputPath.parent_path(), arguments,
+                                    document.Duration(), cancelRequested,
                                     std::move(progress), error);
-    cleanupAss();
+    cleanupTemporaryFiles();
     return success;
 }
 

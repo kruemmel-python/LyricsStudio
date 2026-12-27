@@ -1,4 +1,5 @@
 #include "mp4_encoder.hpp"
+#include "lyrics_pagination.hpp"
 #include "video_renderer.hpp"
 
 #include <mfapi.h>
@@ -25,6 +26,7 @@ int wmain(int argc, wchar_t** argv) {
     preset.audioBitrate = 128'000;
     preset.driftPixelsX = 3.0f;
     preset.driftPixelsY = 2.0f;
+    preset.lyricsScale = 1.38f;
     const bool fullHd = argc == 5 && std::wstring_view(argv[4]) == L"1080p";
     if (fullHd) {
         preset.size = {1920, 1080};
@@ -34,9 +36,20 @@ int wmain(int argc, wchar_t** argv) {
         preset.driftPixelsY = 9.0f;
     }
 
+    const std::wstring longLyric =
+        L"Ja, ich habe mir das im Dump hier markiert. Normalerweise hat so ein Wald- und Wiesengoblin "
+        L"Lebenspunkte. Sagen wir mal 300 von 300. Standard. Und er hat einen Agro-Radius, also so einen "
+        L"unsichtbaren Kreis um sich herum. Wenn ihr als Spieler in diesen Kreis tretet, rennt er auf euch "
+        L"zu und schlägt zu. Simpel, oder? So kennen wir das seit Jahren.";
+    if (SplitLyricPages(longLyric).size() < 3) {
+        std::wcerr << L"Lyrics-Paginierung hat das lange Segment nicht aufgeteilt.\n";
+        MFShutdown();
+        CoUninitialize();
+        return 10;
+    }
     std::vector<LyricSegment> lyrics{
         {0.0, 0.75, L"Klanggeist renderer smoke test"},
-        {0.75, 1.45, L"Cover, motion and timed lyrics"},
+        {0.75, 1.45, longLyric},
         {1.45, 2.0, L"Native H.264 and AAC export"}
     };
     std::wstring error;

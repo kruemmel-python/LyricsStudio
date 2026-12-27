@@ -1,4 +1,4 @@
-# Architektur – Klanggeist Lyrics Studio 2.1.2
+# Architektur – Klanggeist Lyrics Studio 2.2.6
 
 ## 1. Zielbild
 

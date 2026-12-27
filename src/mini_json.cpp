@@ -36,12 +36,14 @@ public:
         return v;
     }
 private:
-    std::string_view s_; size_t i_{};
+    std::string_view s_; size_t i_{},level_{};
     [[noreturn]] void Error(const char* msg) const { throw std::runtime_error(std::string(msg) + " bei Byte " + std::to_string(i_)); }
     void Skip() { while (i_ < s_.size() && (s_[i_]==' '||s_[i_]=='\n'||s_[i_]=='\r'||s_[i_]=='\t')) ++i_; }
     bool Eat(char c) { Skip(); if (i_ < s_.size() && s_[i_] == c) { ++i_; return true; } return false; }
     Value ParseValue() {
         Skip(); if (i_ >= s_.size()) Error("JSON unerwartet zu Ende");
+        if(level_>=96)Error("JSON zu tief verschachtelt");
+        struct Scope {size_t& depth;~Scope(){--depth;}} scope{++level_};
         switch (s_[i_]) {
             case '{': return ParseObject(); case '[': return ParseArray(); case '"': return Value(ParseString());
             case 't': Expect("true"); return Value(true); case 'f': Expect("false"); return Value(false); case 'n': Expect("null"); return Value(nullptr);

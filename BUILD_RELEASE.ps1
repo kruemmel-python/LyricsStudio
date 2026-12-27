@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Version = "2.1.2",
+    [string]$Version = "2.2.6",
     [ValidateSet("Release")]
     [string]$Configuration = "Release",
     [string]$FfmpegSourceDir = ""
@@ -93,6 +93,14 @@ Assert-LastExitCode "MSI-Erstellung fehlgeschlagen."
 Reset-SafeDirectory -Path $portableStage -ExpectedParent $packageDir
 foreach ($relative in @(
     "INSTALL_BACKEND.bat", "requirements.txt", "README.md", "LICENSE", "THIRD_PARTY_NOTICES.md",
+    "assets\CryingChild.pcm",
+    "assets\WolfHowl.pcm",
+    "assets\ClownTune.pcm",
+    "assets\Laughter.pcm",
+    "assets\Ravens.krfx", "assets\medallion.hlsl",
+    "assets\Rabenbund.png", "assets\KR-Emblem.png",
+    "assets\Thunder.pcm", "assets\Fire.pcm",
+    "assets\Cinema.krfx", "assets\cinema.hlsl",
     "assets\KlanggeistLyricsStudio-icon-preview.png", "assets\KlanggeistLyricsStudio-master.png",
     "assets\KlanggeistLyricsStudio.ico", "assets\KlanggeistLyricsStudio.png",
     "backend\whisper_worker.py", "presets\Klanggeist Lyrics Video.json",

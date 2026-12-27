@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(KlanggeistLyricsStudio VERSION 2.1.2 LANGUAGES CXX)
+project(KlanggeistLyricsStudio VERSION 2.2.6 LANGUAGES CXX)
 
 # Qualitätsregel: Warnungen sind Fehler. Keine Suppression, kein stilles Durchwinken.
 set(CMAKE_COMPILE_WARNING_AS_ERROR ON)
@@ -140,3 +140,67 @@ target_include_directories(KlanggeistLyricsRefreshSmoke PRIVATE src)
 if(MSVC)
     target_compile_options(KlanggeistLyricsRefreshSmoke PRIVATE /W4 /WX /permissive- /EHsc /utf-8 /Zc:__cplusplus)
 endif()
+
+add_executable(KlanggeistFfmpegLongTimelineSmoke EXCLUDE_FROM_ALL
+    tests/ffmpeg_long_timeline_smoke.cpp
+    src/ffmpeg_video_exporter.cpp
+    src/lyrics_document.cpp
+    src/mini_json.cpp
+)
+target_compile_features(KlanggeistFfmpegLongTimelineSmoke PRIVATE cxx_std_20)
+target_compile_definitions(KlanggeistFfmpegLongTimelineSmoke PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(KlanggeistFfmpegLongTimelineSmoke PRIVATE src)
+if(MSVC)
+    target_compile_options(KlanggeistFfmpegLongTimelineSmoke PRIVATE /W4 /WX /permissive- /EHsc /utf-8 /Zc:__cplusplus)
+endif()
+add_custom_command(TARGET KlanggeistFfmpegLongTimelineSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_SOURCE_DIR}/tools"
+            "$<TARGET_FILE_DIR:KlanggeistFfmpegLongTimelineSmoke>/tools"
+)
+
+add_executable(KlanggeistMovieSmoke EXCLUDE_FROM_ALL
+    tests/movie_smoke.cpp
+    src/video_export_controller.cpp
+    src/ffmpeg_video_exporter.cpp
+    src/lyrics_document.cpp
+    src/mini_json.cpp
+)
+target_compile_features(KlanggeistMovieSmoke PRIVATE cxx_std_20)
+target_compile_definitions(KlanggeistMovieSmoke PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(KlanggeistMovieSmoke PRIVATE src)
+target_link_libraries(KlanggeistMovieSmoke PRIVATE ole32 mfplat xaudio2)
+if(MSVC)
+    target_compile_options(KlanggeistMovieSmoke PRIVATE /W4 /WX /permissive- /EHsc /utf-8 /Zc:__cplusplus /MP)
+endif()
+add_custom_command(TARGET KlanggeistMovieSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_SOURCE_DIR}/tools"
+            "$<TARGET_FILE_DIR:KlanggeistMovieSmoke>/tools"
+)
+
+add_executable(KlanggeistCinemaGpuSmoke EXCLUDE_FROM_ALL tests/cinema_gpu_smoke.cpp)
+target_compile_features(KlanggeistCinemaGpuSmoke PRIVATE cxx_std_20)
+target_compile_definitions(KlanggeistCinemaGpuSmoke PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(KlanggeistCinemaGpuSmoke PRIVATE src)
+target_compile_options(KlanggeistCinemaGpuSmoke PRIVATE /W4 /WX /permissive- /EHsc /utf-8 /Zc:__cplusplus)
+add_custom_command(TARGET KlanggeistCinemaGpuSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:KlanggeistCinemaGpuSmoke>/assets")
+
+add_executable(KlanggeistCinemaSmoke EXCLUDE_FROM_ALL tests/cinema_smoke.cpp src/cinema_dialog.rc
+    src/ffmpeg_video_exporter.cpp src/lyrics_document.cpp src/mini_json.cpp)
+target_compile_features(KlanggeistCinemaSmoke PRIVATE cxx_std_20)
+target_compile_definitions(KlanggeistCinemaSmoke PRIVATE UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(KlanggeistCinemaSmoke PRIVATE src)
+target_link_libraries(KlanggeistCinemaSmoke PRIVATE ole32 xaudio2 comdlg32)
+target_compile_options(KlanggeistCinemaSmoke PRIVATE /W4 /WX /permissive- /EHsc /utf-8 /Zc:__cplusplus)
+add_custom_command(TARGET KlanggeistCinemaSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:KlanggeistCinemaSmoke>/assets"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/tools" "$<TARGET_FILE_DIR:KlanggeistCinemaSmoke>/tools")
+
+foreach(app KlanggeistFfmpegLongTimelineSmoke KlanggeistMovieSmoke KlanggeistCinemaSmoke)
+    target_sources(${app} PRIVATE src/lyrics_compositor.cpp)
+    target_link_libraries(${app} PRIVATE d2d1 dwrite windowscodecs ole32)
+endforeach()
+add_custom_command(TARGET KlanggeistMovieSmoke POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/assets" "$<TARGET_FILE_DIR:KlanggeistMovieSmoke>/assets")

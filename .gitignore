@@ -19,6 +19,7 @@ klanggeist_studio.json
 tatarus_visual_brain.json
 *.lyrics.tmp.ass
 *.tmp.mp4
+*.kgvideo
 
 # Python caches
 __pycache__/

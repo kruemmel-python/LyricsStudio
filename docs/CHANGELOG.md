@@ -1,5 +1,52 @@
 # Änderungsverlauf
 
+## 2.2.6
+
+Mehrere unabhängig bearbeitbare Einsätze je Wappen und speicherbare Videoprojekte für Filme und Musikvideos. [Anleitung](RELEASE_NOTES_2.2.6.md)
+
+## 2.2.5
+
+Für **Rabenbund · 3D-Emblem** und **KR-Emblem** gibt es jeweils sechs neue Animationen. Im **Cinema Studio** über **Atmos.** zum Wappen scrollen, es auswählen und unter **Animation** eine Variante wählen. Die Auswahl aktiviert das Wappen. Mit **Start hier** den Einsatz setzen. Beide Wappen haben getrennte Einstellungen. [Anleitung](RELEASE_NOTES_2.2.5.md)
+
+## 2.2.4
+
+Unter **Cinema Studio → Atmos.** steht **KR-Emblem** direkt unter **Rabenbund · 3D-Emblem**. Das goldene Wappen mit Krone lässt durch die Öffnungen den Film erkennen. Beide Embleme lassen sich unabhängig voneinander einsetzen. Bei gleichzeitiger Wiedergabe liegt das KR-Wappen vorn. [Anleitung](RELEASE_NOTES_2.2.4.md)
+
+## 2.2.3
+
+Unter **Cinema Studio → Atmos.** den Effekt **Rabenbund · 3D-Emblem** am Ende der Atmosphärenliste auswählen. Mit **Start hier** den Einsatz setzen und **Aktiv** einschalten. Bei 100 % Tempo fliegt die Münze drei Sekunden lang ins Bild, steht drei Sekunden frontal still und zerbricht dann in 1.000 Splitter. Nach acht Sekunden ist die Animation vorbei. Bei anderem Tempo bleiben die drei Sekunden Stillstand erhalten. Größe und Deckkraft sind regelbar. Liegt die Endmarke oder das Filmende zu früh, wird die Animation abgeschnitten. Für einen kürzeren Anflug das Tempo erhöhen. Die Kinobalken bleiben im Vordergrund.
+
+## 2.2.2
+
+Unter **Cinema Studio → Ton** stehen vier neue Effekte zur Wahl. **Weinendes Kind**, **Wolfsheulen**, **Clownsmelodie** und **Lachen** lassen sich einzeln oder gleichzeitig aktivieren. Mit **Start hier** den Einsatz festlegen. Jeder Klang spielt einmal. **Wiederholen** lässt ihn bis zur Endmarke oder zum Filmende laufen. Intensität und Ein- und Ausblendzeiten gelten pro Effekt. Die drei freien Soundspuren bleiben verfügbar.
+
+## 2.2.1
+
+Das Cinema Studio verwendet jetzt die Farben und Schriften des Hauptprogramms. Aktive Effekte und die ausgewählte Ebene sind türkis markiert. Unter **Ton** gibt es neuen Donner mit langem Nachrollen und ein Holzfeuer mit unregelmäßigem Knistern. Der Donner stammt aus „Effect Thunder And Storm.wav“. Beide Klänge sind offline verfügbar. [Anleitung](RELEASE_NOTES_2.2.1.md)
+
+## 2.2.0
+
+Cinema Studio für die Videoerstellung und den Filmschnitt. Zehn Looks, 33 kombinierbare Bildeffekte, drei zusätzliche Tonspuren und acht TATARUS-Regieschalter. Der Vordergrund enthält die deckenden Kinobalken. [Anleitung](RELEASE_NOTES_2.2.0.md)
+
+## 2.1.4
+
+Direkter Videoschnitt mit Ton, Lautstärke, kombinierbaren Effekten und FAST-FFmpeg-Export. [Anleitung](RELEASE_NOTES_2.1.4.md)
+
+## 2.1.3 – 2026-09-27
+
+### Behoben
+
+- Sehr lange Lyrics-Segmente werden automatisch auf mehrere zeitlich gewichtete Textseiten verteilt. Ein einzelner Absatz kann den Videoexport dadurch nicht mehr mit „Lyrics-Textlayout konnte nicht erstellt werden“ abbrechen.
+- Große TATARUS-Timelines übergeben den FFmpeg-Filtergraphen über eine Datei und laden jedes Quellbild nur einmal. Damit bleibt der Export auch bei 24 Minuten, 17 Bildern und rund 150 Clips unter dem Windows-Befehlszeilenlimit.
+- Ein Fehler der FAST Render Engine startet nicht mehr unbemerkt den speicherintensiven nativen Ersatz-Renderer. Stattdessen erscheint eine konkrete Diagnose.
+- Die Originalhelligkeit der Bilder bleibt im Export und in der Vorschau erhalten.
+
+### Neu
+
+- Schriftgröße, Textfarbe und vertikale Position der Lyrics können im Videoexport geändert werden.
+- Die Einstellungen wirken sofort in der Vorschau und werden für den nächsten Programmstart gespeichert.
+- Ein automatischer Langzeittest deckt den realen 24:18-Minuten-Fall mit 150 Clips und allen 17 Bildern ab.
+
 ## 2.1.2 – 2026-09-04
 
 ### Behoben

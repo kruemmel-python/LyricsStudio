@@ -8,6 +8,8 @@
 *.bat text eol=crlf
 *.wxs text eol=lf
 *.rc text eol=lf
+*.pcm binary
+*.krfx binary
 *.png binary
 *.ico binary
 *.exe binary

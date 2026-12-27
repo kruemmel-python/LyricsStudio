@@ -1,6 +1,12 @@
 # Klanggeist Lyrics Studio
 
-![Version](https://img.shields.io/badge/version-2.1.2-12c7ea)
+**Video Editor → Projekt** speichert die Bearbeitung als `.kgvideo` (Strg+S) und öffnet sie wieder (Strg+O). Beide Embleme können mehrfach eingesetzt werden.
+
+**Video Editor → Cinema Studio** bietet [zehn Looks, Effektverläufe und Tonmischung](docs/RELEASE_NOTES_2.2.6.md) für eigene Filme und Musikvideos mit Bildern.
+
+**Video Editor → Video laden** öffnet einen Film direkt mit seiner Tonspur. Schnitt, Lautstärke und kombinierbare Effekte sind im [Handbuch](docs/HANDBUCH.md) beschrieben.
+
+![Version](https://img.shields.io/badge/version-2.2.6-12c7ea)
 ![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11-0078d4)
 ![License](https://img.shields.io/badge/license-MIT-6f42c1)
 
@@ -23,8 +29,8 @@ Die fertigen Pakete befinden sich unter [GitHub Releases](https://github.com/kru
 
 | Paket | Geeignet für | Verwendung |
 |---|---|---|
-| `KlanggeistLyricsStudio-2.1.2-portable.zip` | Ohne Installation, USB-Stick oder eigener Programmordner | ZIP entpacken und `KlanggeistLyricsStudio.exe` starten |
-| `KlanggeistLyricsStudio-2.1.2-x64.msi` | Reguläre Windows-Installation | MSI starten; Startmenü- und Desktop-Verknüpfung werden angelegt |
+| `KlanggeistLyricsStudio-2.2.6-portable.zip` | Ohne Installation, USB-Stick oder eigener Programmordner | ZIP entpacken und `KlanggeistLyricsStudio.exe` starten |
+| `KlanggeistLyricsStudio-2.2.6-x64.msi` | Reguläre Windows-Installation | MSI starten; Startmenü- und Desktop-Verknüpfung werden angelegt |
 | `Klanggeist-FFmpeg-8.0-git-b397eba2-source.zip` | Vollständiger Quellcode des mitgelieferten GPL-FFmpeg-Forks | Nur für Quellcodeprüfung oder eigenen FFmpeg-Build erforderlich |
 | `SHA256SUMS.txt` | Integritätsprüfung | SHA-256-Werte der Release-Dateien |
 

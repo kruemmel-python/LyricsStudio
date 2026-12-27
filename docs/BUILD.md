@@ -76,7 +76,7 @@ Modelldateien gehören nicht in Build oder Repository. Sie werden bei der ersten
 ## 5. MSI bauen
 
 ```powershell
-.\BUILD_MSI.ps1 -Configuration Release -Version 2.1.2
+.\BUILD_MSI.ps1 -Configuration Release -Version 2.2.6
 ```
 
 Das Skript:
@@ -90,7 +90,7 @@ Das Skript:
 Ausgabe:
 
 ```text
-dist\KlanggeistLyricsStudio-2.1.2-x64.msi
+dist\KlanggeistLyricsStudio-2.2.6-x64.msi
 ```
 
 Installationsziel:
@@ -104,7 +104,7 @@ Das Paket legt Startmenü- und Desktop-Verknüpfungen an. Die MSI-Datei ist ohne
 ## 6. Vollständigen Release bauen
 
 ```powershell
-.\BUILD_RELEASE.ps1 -Version 2.1.2
+.\BUILD_RELEASE.ps1 -Version 2.2.6
 ```
 
 Erzeugt:
@@ -117,7 +117,7 @@ Wenn der vollständige gepatchte FFmpeg-Quellbaum lokal vorhanden ist:
 
 ```powershell
 .\BUILD_RELEASE.ps1 `
-  -Version 2.1.2 `
+  -Version 2.2.6 `
   -FfmpegSourceDir D:\Pfad\zu\ffmpeg-klanggeist
 ```
 
@@ -128,7 +128,7 @@ Dann entsteht zusätzlich der vollständige FFmpeg-Quellcode als Release-Asset.
 Das Portable-ZIP enthält:
 
 ```text
-KlanggeistLyricsStudio-2.1.2-portable\
+KlanggeistLyricsStudio-2.2.6-portable\
   KlanggeistLyricsStudio.exe
   INSTALL_BACKEND.bat
   requirements.txt

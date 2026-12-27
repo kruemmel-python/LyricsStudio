@@ -101,7 +101,7 @@ def save(audio: Path, input_root: Path, paths: dict[str, Path], segments: list[S
     doc = {
         "source": {"file": str(audio), "relative_file": relative, "size": st.st_size, "mtime_ns": st.st_mtime_ns},
         "pipeline": {
-            "app": "Klanggeist Lyrics Studio", "app_version": "2.1.2", "backend": "faster-whisper",
+            "app": "Klanggeist Lyrics Studio", "app_version": "2.2.6", "backend": "faster-whisper",
             "model": args.model, "device": args.device, "compute_type": args.compute_type,
             "language_requested": None if args.language == "auto" else args.language,
             "created_at": datetime.now().astimezone().isoformat(timespec="seconds"),

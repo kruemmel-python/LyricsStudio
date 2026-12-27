@@ -87,6 +87,18 @@
         <File Id="AssetIconPreview" Source="$(var.ReleaseDir)\assets\KlanggeistLyricsStudio-icon-preview.png" />
         <File Id="AssetMaster" Source="$(var.ReleaseDir)\assets\KlanggeistLyricsStudio-master.png" />
         <File Id="AssetIcon" Source="$(var.ReleaseDir)\assets\KlanggeistLyricsStudio.ico" />
+        <File Id="CryingChildSound" Source="$(var.ReleaseDir)\assets\CryingChild.pcm" />
+        <File Id="WolfHowlSound" Source="$(var.ReleaseDir)\assets\WolfHowl.pcm" />
+        <File Id="ClownTuneSound" Source="$(var.ReleaseDir)\assets\ClownTune.pcm" />
+        <File Id="LaughterSound" Source="$(var.ReleaseDir)\assets\Laughter.pcm" />
+        <File Id="KrEmblem" Source="$(var.ReleaseDir)\assets\KR-Emblem.png" />
+        <File Id="CorvusFlight" Source="$(var.ReleaseDir)\assets\Ravens.krfx" />
+        <File Id="MedallionShader" Source="$(var.ReleaseDir)\assets\medallion.hlsl" />
+        <File Id="RavenEmblem" Source="$(var.ReleaseDir)\assets\Rabenbund.png" />
+        <File Id="ThunderSound" Source="$(var.ReleaseDir)\assets\Thunder.pcm" />
+        <File Id="WoodFireSound" Source="$(var.ReleaseDir)\assets\Fire.pcm" />
+        <File Id="CinemaBakedVolumes" Source="$(var.ReleaseDir)\assets\Cinema.krfx" />
+        <File Id="CinemaShader" Source="$(var.ReleaseDir)\assets\cinema.hlsl" />
         <File Id="AssetPng" Source="$(var.ReleaseDir)\assets\KlanggeistLyricsStudio.png" />
         <RemoveFolder Id="RemoveAssetsFolder" Directory="AssetsFolder" On="uninstall" />
         <RegistryValue Root="HKCU" Key="Software\Klanggeist\LyricsStudio\Installer" Name="AssetFiles" Type="integer" Value="1" KeyPath="yes" />

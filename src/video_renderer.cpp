@@ -144,7 +144,8 @@ bool VideoRenderer::DrawScene(double seconds, const std::vector<LyricSegment>& l
     auto lyricPreset = preset;
     if (!timeline_.Empty()) {
         if (const auto* active = timeline_.ClipAt(seconds)) {
-            lyricPreset.lyricsScale = active->style.lyricsScale;
+            lyricPreset.lyricsScale = std::clamp(preset.lyricsScale * active->style.lyricsScale,
+                                                 0.60f, 1.70f);
             lyricPreset.fadeDuration = std::clamp(preset.fadeDuration / std::max(0.80f, active->style.lyricsScale), 0.08f, 0.40f);
         }
     }
